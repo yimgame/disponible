@@ -122,6 +122,16 @@ def leer_tabla(filas):
                     idx[campo] = i
                     usados.add(i)
                     break
+        # Títulos que Excel deja como «Columna1» (o vacíos): se toman por su posición si las columnas de al lado
+        # están donde las pone la planilla de Panamericana (ej. la D = CL, cantidad de clientes).
+        for i, t in enumerate(tit):
+            if i in usados or i >= len(CAMPOS) or not (t == "" or re.fullmatch(r"columna ?\d+", t)):
+                continue
+            campo = CAMPOS[i]
+            vecinos = (idx.get(CAMPOS[i - 1]) == i - 1 if i > 0 else False) or (i + 1 < len(CAMPOS) and idx.get(CAMPOS[i + 1]) == i + 1)
+            if campo not in idx and vecinos:
+                idx[campo] = i
+                usados.add(i)
         datos, modo = filas[i_tit + 1:], "por títulos: " + ", ".join(f"{t} ← «{filas[i_tit][i]}»" for (c, t, _), i in
                                                                         ((x, idx[x[0]]) for x in COLUMNAS if x[0] in idx))
     salida = []
@@ -217,6 +227,8 @@ def importar(base, filas, usuario, simular=True):
                     fila.update(base=base, creado=ahora, creado_por=usuario, actualizado=ahora, actualizado_por=usuario)
                     c.execute(f"INSERT INTO crono ({', '.join(fila)}) VALUES ({', '.join('?' * len(fila))})", list(fila.values()))
     r["vista"] = datos[:8]
+    fechas = sorted(x for x in (f.get("fecha_p_iso") or _fecha_iso(f.get("fecha_p")) for f in datos) if x)
+    r["fechas"] = [fechas[0], fechas[-1]] if fechas else None        # para mostrar justo lo que se cargó
     return r
 
 
@@ -246,10 +258,15 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
     q += " ORDER BY fecha_p_iso IS NULL, fecha_p_iso, hora_p, carga"
     with closing(db.con()) as c:
         filas = [dict(r) for r in c.execute(q, a)]
+        fuera = None
+        if base:                                 # cargas de la base fuera del rango que se está mirando (para avisar)
+            x = c.execute("""SELECT COUNT(*), MIN(fecha_p_iso), MAX(fecha_p_iso) FROM crono WHERE base=? COLLATE NOCASE
+                             AND fecha_p_iso IS NOT NULL AND fecha_p_iso NOT BETWEEN ? AND ?""", (base, d0, d1)).fetchone()
+            fuera = {"cargas": x[0], "desde": x[1], "hasta": x[2]} if x[0] else None
     if texto:
         t = norm(texto)
         filas = [f for f in filas if t in norm(" ".join(str(f.get(k) or "") for k in CAMPOS))]
-    return {"desde": d0, "hasta": d1, "filas": filas,
+    return {"desde": d0, "hasta": d1, "filas": filas, "fuera": fuera,
             "resumen": {"cargas": len(filas), "facturadas": sum(f["facturada"] for f in filas),
                         "asignadas": sum(1 for f in filas if not f["facturada"] and (f["transporte"] or "").strip() not in ("", "-", "--")),
                         "sin_asignar": sum(1 for f in filas if not f["facturada"] and (f["transporte"] or "").strip() in ("", "-", "--")),

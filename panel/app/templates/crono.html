@@ -29,6 +29,7 @@
     <div class="kpi r"><b id="k-f">–</b><span>facturadas</span></div>
   </section>
   <div id="sin-vincular" class="aviso" hidden></div>
+  <div id="fuera" class="aviso" hidden></div>
 
   {% if gestion %}
   <details class="card" id="cargar">
@@ -157,6 +158,12 @@ async function ver() {
     $("sin-vincular").hidden = !sv.length || !GESTION;
     $("sin-vincular").innerHTML = "⚠ Transportes de la planilla que no reconozco (no van a ver sus cargas en el link): " +
       sv.map((t) => `<button type="button" class="chico" data-alias="${esc(t)}">${esc(t)} → vincular</button>`).join(" ");
+    const fu = d.fuera, dmy = (x) => x.split("-").reverse().join("/");
+    $("fuera").hidden = !fu;
+    if (fu) $("fuera").innerHTML = `📅 Esta base tiene <b>${fu.cargas}</b> carga(s) fuera de las fechas que estás mirando (del ${dmy(fu.desde)} al ${dmy(fu.hasta)}). `
+      + `<button type="button" class="chico" id="b-ver-fuera">Ver del ${dmy(fu.desde)} al ${dmy(fu.hasta)}</button>`;
+    if (fu) $("b-ver-fuera").onclick = () => { $("desde").value = fu.desde < $("desde").value ? fu.desde : $("desde").value;
+                                               $("hasta").value = fu.hasta > $("hasta").value ? fu.hasta : $("hasta").value; ver(); };
     pintar();
     estado(`actualizado ${new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })}`);
   } catch (e) { estado("✖ " + e.message, true); }
@@ -293,7 +300,14 @@ if (GESTION) {
         + `<div class="tabla vista-previa"><table><thead><tr>${cols.map((c) => `<th>${esc(c.titulo)}</th>`).join("")}</tr></thead><tbody>`
         + d.vista.map((f) => `<tr>${cols.map((c) => `<td>${esc(f[c.campo] ?? "")}</td>`).join("")}</tr>`).join("") + "</tbody></table></div>";
       $("c-importar").disabled = !simular || !(d.nuevas + d.actualizadas);
-      if (!simular) { $("c-texto").value = ""; $("f-base").value = $("c-base").value; guardar("base", $("c-base").value); ver(); }
+      if (!simular) {                     // mostrar justo lo que se cargó (aunque sea de otros días)
+        $("c-texto").value = ""; $("f-base").value = $("c-base").value; guardar("base", $("c-base").value);
+        if (d.fechas) { $("desde").value = d.fechas[0]; $("hasta").value = d.fechas[1]; }
+        $("f-estado").value = ""; $("f-txt").value = ""; $("f-tte").value = "";
+        await ver();
+        const dmy = (x) => x.split("-").reverse().join("/");
+        estado(`✔ ${d.nuevas + d.actualizadas} carga(s) guardadas en ${$("c-base").value}` + (d.fechas ? ` · del ${dmy(d.fechas[0])} al ${dmy(d.fechas[1])}` : ""));
+      }
     } catch (e) { $("c-res").innerHTML = `<p class="error">✖ ${esc(e.message)}</p>`; }
   }
   $("c-revisar").onclick = () => correr(true);
