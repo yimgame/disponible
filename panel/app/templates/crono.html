@@ -100,7 +100,9 @@ tr.facturada td { background: color-mix(in srgb, var(--refri) 16%, var(--card));
 tr.sin-asignar td.tte { color: var(--bad); font-weight: 700; }
 td.tte .chip { font-size: .72rem; }
 .acc-fila { display: flex; gap: .25rem; } .acc-fila button { padding: .15rem .45rem; font-size: .78rem; }
-#a-lista tr.aviso-fila td { opacity: .7; } #a-lista small { color: var(--bad); display: block; }
+#a-lista tr.nivel-mal td { opacity: .65; } #a-lista small { display: block; font-weight: 600; }
+#a-lista small.mal { color: var(--bad); } #a-lista small.ineficiente { color: var(--warn); }
+#a-lista .chip { margin-left: .2rem; }
 #e-campos label { flex: 1 1 11rem; }
 .vista-previa { font-size: .78rem; }
 </style>
@@ -226,10 +228,10 @@ async function abrirAsignar(id) {
 function listarCand() {
   const q = $("a-buscar").value.trim().toLowerCase();
   const v = CAND.filter((u) => !q || [u.transporte, u.patente, u.patente2, u.patente3, u.chofer_nombre, u.chofer_dni].join(" ").toLowerCase().includes(q));
-  $("a-lista").innerHTML = v.map((u, i) => `<tr class="${u.ok ? "" : "aviso-fila"}"><td>${esc(u.transporte)}</td>
+  $("a-lista").innerHTML = v.map((u, i) => `<tr class="nivel-${u.nivel}"><td>${esc(u.transporte)} ${u.nivel === "ok" ? '<span class="chip ok">justo</span>' : u.nivel === "ineficiente" ? '<span class="chip warn">ineficiente</span>' : '<span class="chip bad">no sirve</span>'}</td>
     <td class="pat">${esc([u.patente, u.patente2, u.patente3].filter(Boolean).join(" + "))}</td><td>${u.tipo === "refri" ? "❄ refri" : "seco"}</td>
     <td class="n">${u.pallets}</td><td>${esc((u.eta || "").replace("T", " ").slice(5, 16))}</td><td>${esc(u.chofer_nombre || u.chofer_dni || "—")}
-    ${u.avisos.length ? `<small>⚠ ${esc(u.avisos.join(" · "))}</small>` : ""}</td>
+    ${u.avisos.map((a) => `<small class="${a.nivel}">${a.nivel === "mal" ? "⛔" : "⚠"} ${esc(a.texto)}</small>`).join("")}</td>
     <td><button type="button" class="${u.ok ? "pri" : ""}" data-elegir="${esc(u.patente)}">Asignar</button></td></tr>`).join("")
     || '<tr><td colspan="7" class="vacio">No hay unidades disponibles hoy.</td></tr>';
 }
@@ -237,7 +239,7 @@ $("a-buscar").oninput = listarCand;
 $("a-lista").onclick = async (e) => {
   const p = e.target.dataset.elegir; if (!p) return;
   const u = CAND.find((x) => x.patente === p);
-  if (u.avisos.length && !confirm(`Ojo: ${u.avisos.join(" · ")}.\n\n¿Asignar igual?`)) return;
+  if (u.avisos.length && !confirm(`${u.nivel === "mal" ? "⛔ Esta unidad no sirve para esta carga" : "⚠ Asignación ineficiente"}:\n- ${u.avisos.map((a) => a.texto).join("\n- ")}\n\n¿Asignar igual?`)) return;
   try { await api(`/api/crono/${ACTUAL}/asignar`, { patente: p }); $("d-asignar").close(); ver(); } catch (er) { alert(er.message); }
 };
 function abrirEditar(id) {

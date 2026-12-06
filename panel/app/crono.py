@@ -290,19 +290,25 @@ def candidatas(cid, fecha=None):
     for u in logica.estado_dia(fecha)["filas"]:
         if u["estado"] != "disponible":
             continue
-        avisos = []
+        avisos = []                                 # nivel «mal» = no sirve; «ineficiente» = sirve pero desperdicia
         if refri and u["tipo"] != "refri":
-            avisos.append("la carga es en cámara y la unidad es seca")
+            avisos.append({"nivel": "mal", "texto": "la carga es en cámara (CAMARA) y la unidad es seca"})
         if not refri and u["tipo"] == "refri" and f.get("temp"):
-            avisos.append("unidad refrigerada para una carga seca")
-        if pl and (u["pallets"] or 0) < pl:
-            avisos.append(f"lleva {u['pallets']} pallets y la carga tiene {pl}")
+            avisos.append({"nivel": "ineficiente", "texto": "ineficiente: unidad refrigerada para una carga seca (NOCAMARA)"})
+        upl = u["pallets"] or 0
+        sobran = upl - pl if pl and upl else 0
+        if pl and upl and upl < pl:
+            avisos.append({"nivel": "mal", "texto": f"no entra: la unidad lleva {upl} pallets y la carga tiene {pl}"})
+        elif sobran > 0:
+            avisos.append({"nivel": "ineficiente", "texto": f"ineficiente: sobran {sobran} pallets (unidad de {upl}, carga de {pl})"})
         if u["bloqueado"]:
-            avisos.append("bloqueada: " + (u["bloqueo_motivo"] or ""))
+            avisos.append({"nivel": "mal", "texto": "bloqueada: " + (u["bloqueo_motivo"] or "")})
+        nivel = "mal" if any(a["nivel"] == "mal" for a in avisos) else "ineficiente" if avisos else "ok"
         salida.append({**{k: u[k] for k in ("patente", "patente2", "patente3", "transporte_id", "transporte", "tipo", "pallets",
                                             "eta", "chofer_dni", "chofer_nombre", "configuracion", "bloqueado")},
-                       "avisos": avisos, "ok": not avisos})
-    salida.sort(key=lambda u: (not u["ok"], u["transporte"] or "", u["eta"] or "9"))
+                       "avisos": avisos, "nivel": nivel, "ok": nivel == "ok", "sobran": max(sobran, 0)})
+    orden = {"ok": 0, "ineficiente": 1, "mal": 2}
+    salida.sort(key=lambda u: (orden[u["nivel"]], u["sobran"], u["eta"] or "9", u["transporte"] or ""))
     return {"carga": f, "refri": refri, "pl": pl, "unidades": salida}
 
 
