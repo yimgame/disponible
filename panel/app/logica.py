@@ -107,11 +107,20 @@ def nuevo_token(tid):
 
 
 def transportistas_del_maestro():
-    """Nombres y nº de proveedor del maestro de unidades (para el alta de transportes)."""
+    """Para el alta de transportes (autocompletar): el maestro de proveedores (razón social, nº, CUIT, teléfono) más los
+    transportistas que solo figuran en el maestro de unidades. Con cuántas unidades tiene y si ya está dado de alta."""
     with closing(db.con()) as c:
-        return [dict(r) for r in c.execute("""SELECT nro_proveedor, MAX(transportista) AS nombre, COUNT(*) AS unidades
-                                              FROM unidades WHERE transportista IS NOT NULL AND transportista<>''
-                                              GROUP BY nro_proveedor ORDER BY nombre""")]
+        unis = {r["nro_proveedor"]: dict(r) for r in c.execute("""SELECT nro_proveedor, MAX(transportista) AS nombre, COUNT(*) AS unidades
+                                                                FROM unidades WHERE nro_proveedor IS NOT NULL GROUP BY nro_proveedor""")}
+        ya = {r[0] for r in c.execute("SELECT nro_proveedor FROM transportes WHERE nro_proveedor IS NOT NULL")}
+        salida = [{"nro_proveedor": p["nro"], "nombre": (p["razon_social"] or (unis.get(p["nro"]) or {}).get("nombre") or "").strip(),
+                   "cuit": p["cuit"] or "", "telefono": re.sub(r"[^\d+]", "", p["telefono"] or "")[:20], "estado": p["estado"] or "",
+                   "unidades": (unis.get(p["nro"]) or {}).get("unidades", 0), "ya": p["nro"] in ya}
+                  for p in c.execute("SELECT * FROM proveedores")]
+    vistos = {x["nro_proveedor"] for x in salida}
+    salida += [{"nro_proveedor": n, "nombre": u["nombre"] or "", "cuit": "", "telefono": "", "estado": "", "unidades": u["unidades"],
+                "ya": n in ya} for n, u in unis.items() if n not in vistos and u["nombre"]]
+    return sorted([x for x in salida if x["nombre"]], key=lambda x: x["nombre"].upper())
 
 
 # ------------------------------------------------------------------ alertas (bloqueos, documentos, GCG)

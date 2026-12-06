@@ -95,7 +95,7 @@
       <label for="a-tel">Celular (WhatsApp) <input id="a-tel" placeholder="5491122334455"></label>
       <button class="pri" type="submit">Guardar transporte</button>
     </form>
-    <p class="vacio">Elegí el nombre de la lista (sale del maestro de unidades) para que el transporte vea sus unidades en el autocompletar.
+    <p class="vacio">Elegí el nombre de la lista (sale del maestro de proveedores y del de unidades): se completan el nº de proveedor y el CUIT, así ve sus unidades y se controla que cargue solo las suyas.
       Para cambiar la cuota o el celular, cargalo de nuevo con el mismo nombre: el link no cambia. Más opciones en <a href="{{ P }}/transportes">Transportes</a>.</p>
   </section>
   {% endif %}
@@ -378,7 +378,11 @@ if ($('alta')) {
     e.target.reset(); ver(); });
 }
 const MAESTRO = {{ maestro | tojson }};
-if ($('lista-ttes')) $('lista-ttes').innerHTML = MAESTRO.map(m => `<option value="${esc(m.nombre)}">prov. ${esc(m.nro_proveedor)} · ${m.unidades} unidades</option>`).join('');
+if ($('lista-ttes')) $('lista-ttes').innerHTML = MAESTRO.map(m => `<option value="${esc(m.nombre)}">prov. ${esc(m.nro_proveedor)}${m.cuit ? ' · CUIT ' + esc(m.cuit) : ''}${m.unidades ? ' · ' + m.unidades + ' unidades' : ''}${m.ya ? ' · ya dado de alta' : ''}</option>`).join('');
+if ($('a-tte')) $('a-tte').addEventListener('input', () => {        // celular del maestro si no se escribió uno
+  const m = MAESTRO.find(x => x.nombre === $('a-tte').value.trim());
+  if (m && m.telefono && !$('a-tel').value) $('a-tel').value = m.telefono;
+});
 const h = fechaAR(); $('desde').value = h; $('hasta').value = h; ver();
 setInterval(() => { if ($('hasta').value === fechaAR() && !$('d-usar').open) ver(); }, 60000);
 </script>

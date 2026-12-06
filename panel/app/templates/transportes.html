@@ -49,14 +49,16 @@
   <h2>Agregar transporte</h2>
   <form method="post" class="filtros">
     <label>Nombre <input name="nombre" required list="maestro" maxlength="80" autocomplete="off" id="n-nombre"></label>
-    <datalist id="maestro">{% for m in maestro %}<option value="{{ m.nombre }}">prov. {{ m.nro_proveedor }} · {{ m.unidades }} unidades</option>{% endfor %}</datalist>
-    <label>Nº proveedor <input name="nro_proveedor" id="n-prov" size="10"></label>
-    <label>CUIT <input name="cuit" size="13" inputmode="numeric" placeholder="30-12345678-9"></label>
+    <datalist id="maestro">{% for m in maestro %}<option value="{{ m.nombre }}">prov. {{ m.nro_proveedor }}{% if m.cuit %} · CUIT {{ m.cuit }}{% endif %}{% if m.unidades %} · {{ m.unidades }} unidades{% endif %}{% if m.estado %} · {{ m.estado }}{% endif %}{% if m.ya %} · ya dado de alta{% endif %}</option>{% endfor %}</datalist>
+    <datalist id="maestro-nro">{% for m in maestro %}<option value="{{ m.nro_proveedor }}">{{ m.nombre }}</option>{% endfor %}</datalist>
+    <label>Nº proveedor <input name="nro_proveedor" id="n-prov" size="10" list="maestro-nro" autocomplete="off" inputmode="numeric"></label>
+    <label>CUIT <input name="cuit" id="n-cuit" size="13" inputmode="numeric" placeholder="30-12345678-9"></label>
     <label>Cuota diaria <input name="cuota_dia" type="number" min="0" max="500" value="0" style="width:6rem"></label>
-    <label>Celular (WhatsApp) <input name="telefono" placeholder="5491122334455"></label>
+    <label>Celular (WhatsApp) <input name="telefono" id="n-tel" placeholder="5491122334455"></label>
     <button class="pri">Agregar</button>
   </form>
-  <p class="vacio">El nº de proveedor es el «ID Transportista» del maestro de unidades: con eso el transporte ve sus unidades al cargar. Si lo elegís de la lista se completa solo.
+  <p class="suave" id="n-aviso" aria-live="polite"></p>
+  <p class="vacio">Escribí el <b>nombre</b> o el <b>nº de proveedor</b> y elegilo de la lista: se completan solos el nº, el <b>CUIT</b> y el celular con el maestro de proveedores (Importar). Con el nº el transporte ve sus unidades al cargar.
     Con el <b>CUIT</b> se controla en GCG que el transporte <b>solo ponga disponibles sus unidades</b> (contratista de la unidad); sin CUIT se controla con el nº de proveedor.</p>
 </section>
 {% endif %}
@@ -103,7 +105,23 @@ async function generar(simular) {
 const gr = document.getElementById("g-rev");
 if (gr) { gr.onclick = () => generar(true); document.getElementById("g-ok").onclick = () => { if (confirm("¿Crear los transportes con su link?")) generar(false); }; }
 const nn = document.getElementById("n-nombre");
-if (nn) nn.addEventListener("change", () => { const m = MAESTRO.find((x) => x.nombre === nn.value); if (m) document.getElementById("n-prov").value = m.nro_proveedor || ""; });
+// Autocompletar el alta con el maestro: elegís el nombre (o tipeás el nº de proveedor) y se completan nº, CUIT y celular.
+// Lo que se escribió a mano no se pisa.
+const auto = {};
+function completar(m, desde) {
+  const campos = { "n-nombre": m.nombre, "n-prov": m.nro_proveedor, "n-cuit": m.cuit, "n-tel": m.telefono };
+  for (const [id, v] of Object.entries(campos)) {
+    const el = document.getElementById(id); if (!el || id === desde || !v) continue;
+    if (!el.value || el.value === auto[id]) { el.value = v; auto[id] = v; }
+  }
+  document.getElementById("n-aviso").textContent = m.ya ? "⚠ Ese proveedor ya está dado de alta." :
+    `✔ Completado con el maestro: prov. ${m.nro_proveedor}${m.cuit ? " · CUIT " + m.cuit : ""}${m.unidades ? " · " + m.unidades + " unidades" : ""}${m.estado ? " · " + m.estado : ""}.`;
+}
+if (nn) {
+  nn.addEventListener("input", () => { const m = MAESTRO.find((x) => x.nombre === nn.value.trim()); if (m) completar(m, "n-nombre"); });
+  const np = document.getElementById("n-prov");
+  np.addEventListener("input", () => { const m = MAESTRO.find((x) => x.nro_proveedor === np.value.replace(/\D/g, "")); if (m) completar(m, "n-prov"); });
+}
 document.body.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-copiar]"); if (!b) return;
   const link = location.origin + b.dataset.copiar;
