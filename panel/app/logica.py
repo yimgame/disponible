@@ -11,7 +11,7 @@ import unicodedata
 from contextlib import closing
 from datetime import date, datetime, timedelta
 
-from . import db, webhooks
+from . import db, registro, webhooks
 
 AVISO_DOC_DIAS = 15
 
@@ -452,6 +452,15 @@ def equipo(m):
     return [(p, roles[i] if i < len(roles) else f"Unidad {i + 1}") for i, p in enumerate(pats)]
 
 
+def _quien(informante, t):
+    """Quién hizo la operación (para el registro): el coordinador desde su link, un agente por la API o un usuario."""
+    if informante == "link":
+        return f"Coordinador {t['nombre']}", "transporte"
+    if informante in ("agente", "api"):
+        return "agente", "agente"
+    return informante, "analista"
+
+
 def registrar_movimiento(t, b, informante="link"):
     patente = norm_patente(b.get("patente"))
     if not patente_valida(patente):
@@ -493,7 +502,10 @@ def registrar_movimiento(t, b, informante="link"):
     eta = _eta(b.get("eta")) if accion == "agrega" else ""
     al = alertas(patentes, dni, transporte=t) if accion == "agrega" else []
     duenos = [a["texto"] for a in al if a.get("dueno")]
+    quien, rol = _quien(informante, t)
     if duenos:                                   # la unidad no es del transporte: no se acepta
+        registro.anotar("rechazo_no_corresponde", quien, rol, t, patente=" + ".join(patentes), motivo=" · ".join(duenos),
+                        chofer_dni=norm_dni(b.get("chofer_dni")))
         raise Error(duenos[0])
     bloq = [a["texto"] for a in al if a["nivel"] == "bloqueo"]
     ahora = db.ahora()
@@ -517,6 +529,9 @@ def registrar_movimiento(t, b, informante="link"):
         if det:
             c.execute("INSERT INTO gcg_historial (movimiento_id, consultado, por, motivo, detalle) VALUES (?,?,?,?,?)",
                       (fila["id"], fila["gcg_consultado"], informante, "carga", fila["gcg_detalle"]))
+    registro.anotar("puso_disponible" if accion == "agrega" else "saco_disponible", quien, rol, t,
+                    patente=" + ".join(patentes), tipo=tipo, pallets=pallets or None, chofer_dni=dni, eta=eta,
+                    bloqueado=fila["bloqueo_motivo"] or None, comentario=fila["comentario"] or None)
     webhooks.enviar("movimiento", {**fila, "alertas": al})
     if bloq:
         webhooks.enviar("alerta_bloqueo", {"transporte": t["nombre"], "patente": patente, "patentes": patentes, "chofer_dni": dni,
@@ -692,6 +707,9 @@ def usar(patente, datos, usuario, fecha=None):
     with closing(db.con()) as c, c:
         uso["id"] = c.execute(f"INSERT INTO usos ({', '.join(uso)}) VALUES ({', '.join('?' * len(uso))})",
                               list(uso.values())).lastrowid
+    registro.anotar("asigno_unidad", usuario, datos.get("_rol", "analista"), (uso["transporte_id"], uso["transporte"]),
+                    patente=" + ".join(x for x in (p, f.get("patente2"), f.get("patente3")) if x), carga=uso["viaje"] or None,
+                    base=destino, tipo=uso["tipo"], pallets=uso["pallets"], chofer_dni=f.get("chofer_dni"))
     webhooks.enviar("uso", uso)
     if not datos.get("_crono"):                  # «Asignar» con base + nº de carga del crono → completa esa fila
         from . import crono
@@ -699,12 +717,14 @@ def usar(patente, datos, usuario, fecha=None):
     return uso
 
 
-def anular_uso(uid, usuario):
+def anular_uso(uid, usuario, rol="analista"):
     with closing(db.con()) as c, c:
         r = c.execute("SELECT * FROM usos WHERE id=? AND anulado=0", (uid,)).fetchone()
         if not r:
             raise Error("No existe ese uso (o ya estaba anulado).")
         c.execute("UPDATE usos SET anulado=1, anulado_por=?, anulado_en=? WHERE id=?", (usuario, db.ahora_iso(), uid))
+    registro.anotar("quito_unidad", usuario, rol, (r["transporte_id"], r["transporte"]), patente=r["patente"],
+                    carga=r["viaje"] or None, base=r["destino"])
     webhooks.enviar("uso_anulado", {**dict(r), "anulado_por": usuario})
     from . import crono
     crono.al_anular_uso(uid)

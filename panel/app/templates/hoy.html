@@ -109,13 +109,18 @@
   </form>
 </dialog>
 
-<dialog id="d-usar">
+<dialog id="d-usar" style="width:min(56rem,calc(100vw - 32px))">
   <form method="dialog" id="f-usar">
     <h2 style="margin:0">Asignar <span id="u-patente" class="pat"></span></h2>
     <p class="suave" id="u-info" style="margin:0"></p>
     <p class="error" id="u-bloq" hidden></p>
     <label>Base / destino<input id="u-destino" required maxlength="120" list="lista-bases" autocomplete="off" placeholder="Elegí de la lista o escribí una nueva"></label>
     <datalist id="lista-bases">{% for b in bases %}<option value="{{ b }}">{% endfor %}</datalist>
+    <div id="u-cargas" hidden>
+      <p class="suave" style="margin:.2rem 0" id="u-cargas-tit"></p>
+      <div class="tabla" style="max-height:38vh;overflow:auto"><table><thead><tr><th></th><th>Carga</th><th>Carga el</th><th>Cliente</th><th class="n">PL</th><th>Temp</th><th>Transporte</th><th></th></tr></thead>
+        <tbody id="u-cargas-lista"></tbody></table></div>
+    </div>
     <div class="dos-col">
       <label>Carga / viaje<input id="u-viaje" maxlength="60" placeholder="ej. 4501234"></label>
       <label>Planta / origen<input id="u-planta" maxlength="80" placeholder="ej. Planta Arroyito"></label>
@@ -280,11 +285,44 @@ function abrirUso(patente) {
   $('u-info').textContent = `${f.transporte} · ${f.tipo === 'refri' ? 'Refrigerado' : 'Seco'} · ${f.pallets} pallets${f.eta ? ' · ETA ' + fh(f.eta) : ''}`;
   $('u-bloq').hidden = !f.bloqueado; $('u-bloq').textContent = '⛔ Atención: ' + (f.bloqueo_motivo || '');
   ['u-destino', 'u-viaje', 'u-planta', 'u-detalle'].forEach(id => ($(id).value = '')); $('u-error').hidden = true;
+  CARGA = null; CARGAS = []; $('u-cargas').hidden = true;
   $('d-usar').showModal(); $('u-destino').focus();
 }
+// Al elegir la base: las cargas del crono de esa base que esperan unidad (con los avisos de temperatura y pallets)
+let CARGA = null, CARGAS = [], tBase;
+const NIVEL = { ok: '<span class="chip ok">justo</span>', ineficiente: '<span class="chip warn">ineficiente</span>', mal: '<span class="chip bad">no sirve</span>' };
+$('u-destino').addEventListener('input', () => { clearTimeout(tBase); tBase = setTimeout(cargasDeBase, 300); });
+async function cargasDeBase() {
+  CARGA = null; const base = $('u-destino').value.trim();
+  if (!base || !usando) { $('u-cargas').hidden = true; return; }
+  const r = await fetch(`${P}/api/crono/para-unidad?` + new URLSearchParams({ patente: usando.patente, base, fecha: $('hasta').value }), { credentials: 'same-origin' });
+  const d = await r.json().catch(() => ({}));
+  CARGAS = (d.cargas || []);
+  $('u-cargas').hidden = false;
+  $('u-cargas-tit').innerHTML = CARGAS.length ? `<b>${CARGAS.length}</b> carga(s) de ${esc(base)} esperando unidad: elegí a cuál va (o escribí la carga a mano abajo).`
+    : `No hay cargas de ${esc(base)} esperando unidad en el crono. Podés escribir la carga a mano.`;
+  $('u-cargas-lista').innerHTML = CARGAS.map(c => `<tr><td><input type="radio" name="u-carga" value="${c.id}"></td><td class="pat">${esc(c.carga)}</td>
+    <td class="nw">${esc(c.fecha_p || '')} ${esc(c.hora_p || '')}</td><td style="max-width:18rem;white-space:normal;font-size:.82rem">${esc((c.cliente || '').slice(0, 110))}</td>
+    <td class="n">${esc(c.pl || '')}</td><td>${esc(c.temp || '')}</td>
+    <td>${c.transporte ? esc(c.transporte) + (c.de_otro_transporte ? ' <span class="chip warn">otro transporte</span>' : ' <span class="chip ok">el suyo</span>') : '<span class="suave">—</span>'}</td>
+    <td>${NIVEL[c.nivel] || ''}${c.avisos.map(a => `<small style="display:block;color:var(--${a.nivel === 'mal' ? 'bad' : 'warn'})">${esc(a.texto)}</small>`).join('')}</td></tr>`).join('');
+}
+$('u-cargas-lista').addEventListener('change', (e) => {
+  CARGA = CARGAS.find(c => String(c.id) === e.target.value) || null;
+  if (CARGA) { $('u-viaje').value = CARGA.carga; $('u-planta').value = $('u-planta').value || CARGA.base; }
+});
 $('f-usar').addEventListener('submit', async e => {
   if (e.submitter && e.submitter.value === 'cancelar') return;
   e.preventDefault();
+  if (CARGA && CARGA.carga === $('u-viaje').value.trim()) {          // carga del crono: se asigna ahí (completa la fila)
+    const avisos = [...(CARGA.de_otro_transporte ? [`la carga está asignada a ${CARGA.transporte}`] : []), ...CARGA.avisos.map(a => a.texto)];
+    if (avisos.length && !confirm('Ojo:\n- ' + avisos.join('\n- ') + '\n\n¿Asignar igual?')) return;
+    const r = await fetch(`${P}/api/crono/${CARGA.id}/asignar`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patente: usando.patente }) });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok || !d.ok) { $('u-error').textContent = d.error || d.detail || 'No se pudo asignar'; $('u-error').hidden = false; return; }
+    $('d-usar').close(); ver(); return;
+  }
   const r = await fetch(P + '/api/usar', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ patente: usando.patente, fecha: $('hasta').value, destino: $('u-destino').value, viaje: $('u-viaje').value,
                            planta: $('u-planta').value, detalle: $('u-detalle').value }) });

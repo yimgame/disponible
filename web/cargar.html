@@ -89,6 +89,13 @@
   .cr .d b { color: var(--fg); }
   .cr .eq { font-family: var(--mono); font-weight: 700; }
   .dia { margin: .4rem 0 0; font-size: .85rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  .eleg { display: grid; gap: .35rem; margin-top: .3rem; }
+  .eleg button.op { text-align: left; width: 100%; border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 10px; padding: .55rem .7rem; cursor: pointer; font: inherit; font-size: .9rem; }
+  .eleg button.op.ok { border-left: 4px solid var(--accent); } .eleg button.op.ineficiente { border-left: 4px solid var(--warn); } .eleg button.op.mal { border-left: 4px solid var(--bad); opacity: .8; }
+  .eleg small { display: block; color: var(--muted); } .eleg small.mal { color: var(--bad); } .eleg small.ineficiente { color: var(--warn); }
+  .eleg select { padding: .5rem; font-size: .95rem; }
+  .accion { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 10px; padding: .55rem .8rem; font-weight: 700; cursor: pointer; font: inherit; }
+  .accion.pri { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
   #b-copiar-crono { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 10px; padding: .6rem; font-weight: 700; cursor: pointer; }
 </style>
 </head>
@@ -259,10 +266,12 @@ function pintar(d) {
   if (d.cuota) { $('cuota').hidden = false; const f = Math.max(0, d.cuota - cargadas);
     $('cuota').textContent = f ? `Cuota del día: ${cargadas} de ${d.cuota} — faltan ${f}` : `Cuota del día cumplida: ${cargadas} de ${d.cuota} ✔`; }
   $('lista').innerHTML = d.filas.length ? d.filas.map(a => a.estado === 'usada'
-      ? `<li class="usada"><span class="pat">${(a.equipo && a.equipo.length ? a.equipo.map(e => esc(e.patente)) : [esc(a.patente)]).join(' + ')}</span><span class="tag ${a.tipo}">${a.tipo}</span><span class="det">${a.pallets} pl</span><span class="usado">✔ ya se usó</span></li>`
+      ? `<li class="usada"><span class="pat">${(a.equipo && a.equipo.length ? a.equipo.map(e => esc(e.patente)) : [esc(a.patente)]).join(' + ')}</span><span class="tag ${a.tipo}">${a.tipo}</span><span class="det">${a.pallets} pl${a.uso ? ' → ' + esc(a.uso.destino || '') + (a.uso.viaje ? ' · carga ' + esc(a.uso.viaje) : '') : ''}</span><span class="usado">✔ asignada</span></li>`
       : `<li class="carga"><div class="top"><span class="pat">${(a.equipo && a.equipo.length ? a.equipo.map(e => esc(e.patente)) : [esc(a.patente)]).join(' + ')}</span><span class="tag ${a.tipo}">${a.tipo}</span>
          <span class="det">${a.pallets} pl${a.eta ? ' · llega ' + fh(a.eta) : ''}${a.bloqueado ? ' · ⛔ bloqueada' : ''}</span>
          <button type="button" data-sacar="${esc(a.patente)}" data-tipo="${a.tipo}" data-pallets="${a.pallets}">Sacar</button></div>
+         <div><button type="button" class="accion" data-acarga="${esc(a.patente)}">📋 Asignar a una carga</button></div>
+         <div class="eleg" data-eleg="${esc(a.patente)}" hidden></div>
          ${gcgHtml(a.gcg)}
          ${algoPendiente(a.gcg)
            ? `<div><button type="button" class="btn-gcg" data-gcg="${a.movimiento_id}">🔄 Ya actualicé los documentos: volver a consultar GCG</button></div>` : ''}</li>`).join('')
@@ -401,11 +410,83 @@ async function cargarCrono() {
           ${f.custodia && !['-', '--'].includes(f.custodia.trim()) ? `<span>Custodia: <b>${esc(f.custodia)}</b></span>` : ''}
           ${f.custodia_nota ? `<span>${esc(f.custodia_nota)}</span>` : ''}</div>
         <div class="d">${eq ? `<span class="eq">${esc(eq)}</span>` : ''}${f.chofer || f.dni ? `<span>👤 ${esc(f.chofer || '')} ${f.dni ? '· DNI ' + esc(f.dni) : ''}</span>` : ''}
-          ${f.facturada ? '<span>🟦 facturada</span>' : ''}</div></div>`;
+          ${f.facturada ? '<span>🟦 facturada</span>' : ''}</div>
+        ${f.facturada ? '' : f.uso_id ? `<div><button type="button" class="accion" data-quitar-unidad="${f.id}">✖ Quitar la unidad</button></div>`
+          : !(f.tractor || '').trim() || ['-', '--'].includes((f.tractor || '').trim())
+            ? `<div><button type="button" class="accion pri" data-unidad-para="${f.id}">🚛 Asignar unidad</button></div><div class="eleg" data-eleg-carga="${f.id}" hidden></div>` : ''}</div>`;
     }).join('');
     $('b-copiar-crono').hidden = !CRONO.length;
   } catch (e) { $('crono-sub').textContent = e.message; }
 }
+// ---- asignar: el coordinador elige qué unidad suya va a cada carga que le asignó el analista
+const NIV = { ok: '✔ justo', ineficiente: '⚠ ineficiente', mal: '⛔ no sirve' };
+async function postCrono(cid, accion, cuerpo) {
+  const r = await fetch(`${API}/crono/${cid}/${accion}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo || {}) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error(d.error || d.detail || 'No se pudo');
+  return d;
+}
+function confirmarAvisos(avisos) { return !avisos.length || confirm('Ojo:\n- ' + avisos.map(a => a.texto).join('\n- ') + '\n\n¿Asignar igual?'); }
+$('crono-lista').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.unidadPara) {                                   // abrir la lista de mis unidades para esa carga
+    const caja = document.querySelector(`[data-eleg-carga="${b.dataset.unidadPara}"]`);
+    if (!caja.hidden) { caja.hidden = true; return; }
+    caja.hidden = false; caja.innerHTML = '<small>Buscando tus unidades disponibles…</small>';
+    try {
+      const r = await fetch(`${API}/crono/${b.dataset.unidadPara}/unidades`); const d = await r.json();
+      if (!r.ok || d.ok === false) throw new Error(d.error || 'No se pudo');
+      caja.innerHTML = d.unidades.length ? d.unidades.map(u => `<button type="button" class="op ${u.nivel}" data-asignar-carga="${b.dataset.unidadPara}" data-patente="${esc(u.patente)}">
+          <b>${esc([u.patente, u.patente2, u.patente3].filter(Boolean).join(' + '))}</b> · ${u.tipo === 'refri' ? '❄ refri' : 'seco'} · ${u.pallets} pl ${u.chofer_dni ? '· 👤 ' + esc(u.chofer_nombre || u.chofer_dni) : ''} — ${NIV[u.nivel]}
+          ${u.avisos.map(a => `<small class="${a.nivel}">${esc(a.texto)}</small>`).join('')}</button>`).join('')
+        : '<small>No tenés unidades disponibles hoy. Ponelas en la pestaña Disponible.</small>';
+      caja._unidades = d.unidades;
+    } catch (er) { caja.innerHTML = `<small class="mal">${esc(er.message)}</small>`; }
+  } else if (b.dataset.asignarCarga) {
+    const caja = b.closest('.eleg'), u = (caja._unidades || []).find(x => x.patente === b.dataset.patente);
+    if (u && !confirmarAvisos(u.avisos)) return;
+    try { await postCrono(b.dataset.asignarCarga, 'asignar', { patente: b.dataset.patente }); aviso(`✔ ${b.dataset.patente} asignada a la carga`, true); cargar(); cargarCrono(); }
+    catch (er) { aviso(er.message, false); }
+  } else if (b.dataset.quitarUnidad) {
+    if (!confirm('¿Quitar la unidad de esta carga? Vuelve a tu disponible.')) return;
+    try { await postCrono(b.dataset.quitarUnidad, 'quitar'); aviso('Unidad quitada: volvió a tu disponible', true); cargar(); cargarCrono(); }
+    catch (er) { aviso(er.message, false); }
+  }
+});
+// Desde el disponible: «Asignar a una carga» → elegir la base → mis cargas de esa base esperando unidad
+async function listarCargasPara(patente, caja, base) {
+  caja.innerHTML = '<small>Buscando tus cargas…</small>';
+  try {
+    const r = await fetch(`${API}/cargas-para?` + new URLSearchParams({ patente, base: base || '' })); const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || 'No se pudo');
+    const bases = d.bases || [...new Set(d.cargas.map(c => c.base))];
+    const sel = `<select data-base-para="${esc(patente)}"><option value="">Todas las bases</option>${(caja._bases || bases).map(x => `<option ${x === base ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select>`;
+    if (!caja._bases) caja._bases = bases;
+    caja._cargas = d.cargas;
+    caja.innerHTML = sel + (d.cargas.length ? d.cargas.map(c => `<button type="button" class="op ${c.nivel}" data-carga-para="${c.id}" data-patente="${esc(patente)}">
+        <b>Carga ${esc(c.carga)}</b> · ${esc(c.base)} · 🕒 ${esc(c.fecha_p || '')} ${esc(c.hora_p || '')} · ${esc(c.pl || '?')} pl · ${esc(c.temp || '')} — ${NIV[c.nivel]}
+        <small>${esc((c.cliente || '').slice(0, 90))}</small>${c.avisos.map(a => `<small class="${a.nivel}">${esc(a.texto)}</small>`).join('')}</button>`).join('')
+      : '<small>No tenés cargas esperando unidad' + (base ? ' en ' + esc(base) : '') + '. Tu analista te las asigna en el crono.</small>');
+  } catch (er) { caja.innerHTML = `<small class="mal">${esc(er.message)}</small>`; }
+}
+$('lista').addEventListener('click', async (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  if (b.dataset.acarga) {
+    const caja = document.querySelector(`[data-eleg="${b.dataset.acarga}"]`);
+    if (!caja.hidden) { caja.hidden = true; return; }
+    caja.hidden = false; caja._bases = null; listarCargasPara(b.dataset.acarga, caja, '');
+  } else if (b.dataset.cargaPara) {
+    const caja = b.closest('.eleg'), c = (caja._cargas || []).find(x => String(x.id) === b.dataset.cargaPara);
+    if (c && !confirmarAvisos(c.avisos)) return;
+    try { await postCrono(b.dataset.cargaPara, 'asignar', { patente: b.dataset.patente }); aviso(`✔ ${b.dataset.patente} asignada a la carga ${c ? c.carga : ''}`, true); cargar(); cargarCrono(); }
+    catch (er) { aviso(er.message, false); }
+  }
+});
+$('lista').addEventListener('change', (e) => {
+  const s = e.target.closest('select[data-base-para]'); if (!s) return;
+  listarCargasPara(s.dataset.basePara, s.closest('.eleg'), s.value);
+});
+
 $('b-copiar-crono').onclick = () => {
   const cols = d => [d.carga, d.base, d.fecha_p, d.hora_p, d.cliente, d.pl, d.kg, d.temp, d.fecha_t, d.hora_t, d.observacion, d.custodia, d.chofer, d.dni, d.tractor, d.semi];
   const txt = ['CARGA\tBASE\tFECHAP\tHORAP\tCLIENTE\tPL\tKg\tTEMP\tFECHAT\tHORAT\tOBSERVACION\tCustodia\tCHOFER\tDNI\tTRACTOR\tSEMI',

@@ -13,7 +13,7 @@ import unicodedata
 from contextlib import closing
 from datetime import date, datetime, timedelta
 
-from . import db, logica
+from . import db, logica, registro
 
 # Columnas del crono (orden = el de la planilla de Panamericana unificada). (campo, título, alias de los títulos)
 COLUMNAS = [
@@ -226,6 +226,9 @@ def importar(base, filas, usuario, simular=True):
                     fila = {k: v for k, v in f.items() if v not in ("", None)}
                     fila.update(base=base, creado=ahora, creado_por=usuario, actualizado=ahora, actualizado_por=usuario)
                     c.execute(f"INSERT INTO crono ({', '.join(fila)}) VALUES ({', '.join('?' * len(fila))})", list(fila.values()))
+    if not simular and (r["nuevas"] or r["actualizadas"]):
+        registro.anotar("importo_crono", usuario, "analista", None, base=base, nuevas=r["nuevas"], actualizadas=r["actualizadas"],
+                        cargas=len(datos))
     r["vista"] = datos[:8]
     fechas = sorted(x for x in (f.get("fecha_p_iso") or _fecha_iso(f.get("fecha_p")) for f in datos) if x)
     r["fechas"] = [fechas[0], fechas[-1]] if fechas else None        # para mostrar justo lo que se cargó
@@ -240,6 +243,10 @@ def _rango(desde, hasta):
     return (d0, d1) if d0 <= d1 else (d1, d0)
 
 
+def _vacio(v):
+    return (v or "").strip() in ("", "-", "--")
+
+
 def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", texto="", sin_fecha=True):
     d0, d1 = _rango(desde, hasta)
     q, a = "SELECT * FROM crono WHERE 1=1", []
@@ -249,10 +256,14 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
         q += " AND transporte_id=?"; a.append(transporte_id)
     q += " AND ((fecha_p_iso BETWEEN ? AND ?)" + (" OR fecha_p_iso IS NULL)" if sin_fecha else ")")
     a += [d0, d1]
+    sin_tte = "(transporte IS NULL OR trim(transporte) IN ('','-','--'))"
+    sin_uni = "(tractor IS NULL OR trim(tractor) IN ('','-','--'))"
     if estado == "sin_asignar":
-        q += " AND (transporte IS NULL OR transporte='' OR transporte IN ('-','--')) AND facturada=0"
+        q += f" AND {sin_tte} AND facturada=0"
+    elif estado == "sin_unidad":
+        q += f" AND NOT {sin_tte} AND {sin_uni} AND facturada=0"
     elif estado == "asignadas":
-        q += " AND transporte IS NOT NULL AND transporte NOT IN ('','-','--') AND facturada=0"
+        q += f" AND NOT {sin_uni} AND facturada=0"
     elif estado == "facturadas":
         q += " AND facturada=1"
     q += " ORDER BY fecha_p_iso IS NULL, fecha_p_iso, hora_p, carga"
@@ -268,8 +279,9 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
         filas = [f for f in filas if t in norm(" ".join(str(f.get(k) or "") for k in CAMPOS))]
     return {"desde": d0, "hasta": d1, "filas": filas, "fuera": fuera,
             "resumen": {"cargas": len(filas), "facturadas": sum(f["facturada"] for f in filas),
-                        "asignadas": sum(1 for f in filas if not f["facturada"] and (f["transporte"] or "").strip() not in ("", "-", "--")),
-                        "sin_asignar": sum(1 for f in filas if not f["facturada"] and (f["transporte"] or "").strip() in ("", "-", "--")),
+                        "asignadas": sum(1 for f in filas if not f["facturada"] and not _vacio(f["tractor"])),
+                        "sin_unidad": sum(1 for f in filas if not f["facturada"] and not _vacio(f["transporte"]) and _vacio(f["tractor"])),
+                        "sin_asignar": sum(1 for f in filas if not f["facturada"] and _vacio(f["transporte"])),
                         "sin_vincular": sorted({f["transporte"] for f in filas if f["transporte"] and not f["transporte_id"]
                                                 and f["transporte"].strip() not in ("-", "--")})}}
 
@@ -297,48 +309,102 @@ def es_refri(fila):
     return any(p in ("CAMARA", "CAMA", "REFRI", "REFRIGERADO", "REFRIGERADA", "FRIO") for p in re.split(r"[^A-Z]+", t))
 
 
-def candidatas(cid, fecha=None):
-    """Unidades del disponible del día para esa carga, con lo que no coincide (temperatura, pallets, bloqueo)."""
-    f = obtener(cid)
-    refri = es_refri(f)
+UNIDAD = ("chofer", "dni", "tractor", "semi", "pl_unidad")      # lo que completa la unidad asignada
+
+
+def _pl(f):
     try:
-        pl = int(float(str(f.get("pl") or "0").replace(",", ".")))
+        return int(float(str(f.get("pl") or "0").replace(",", ".")))
     except ValueError:
-        pl = 0
+        return 0
+
+
+def evaluar(f, u):
+    """Qué tan bien va la unidad u (fila del disponible) para la carga f: (nivel, avisos, pallets que sobran).
+    nivel «mal» = no sirve; «ineficiente» = sirve pero desperdicia; «ok» = justo."""
+    refri, pl = es_refri(f), _pl(f)
+    avisos = []
+    if refri and u["tipo"] != "refri":
+        avisos.append({"nivel": "mal", "texto": "la carga es en cámara (CAMARA) y la unidad es seca"})
+    if not refri and u["tipo"] == "refri" and f.get("temp"):
+        avisos.append({"nivel": "ineficiente", "texto": "ineficiente: unidad refrigerada para una carga seca (NOCAMARA)"})
+    upl = u["pallets"] or 0
+    sobran = upl - pl if pl and upl else 0
+    if pl and upl and upl < pl:
+        avisos.append({"nivel": "mal", "texto": f"no entra: la unidad lleva {upl} pallets y la carga tiene {pl}"})
+    elif sobran > 0:
+        avisos.append({"nivel": "ineficiente", "texto": f"ineficiente: sobran {sobran} pallets (unidad de {upl}, carga de {pl})"})
+    if u.get("bloqueado"):
+        avisos.append({"nivel": "mal", "texto": "bloqueada: " + (u.get("bloqueo_motivo") or "")})
+    nivel = "mal" if any(a["nivel"] == "mal" for a in avisos) else "ineficiente" if avisos else "ok"
+    return nivel, avisos, max(sobran, 0)
+
+
+ORDEN = {"ok": 0, "ineficiente": 1, "mal": 2}
+
+
+def candidatas(cid, fecha=None, transporte_id=None):
+    """Unidades del disponible del día para esa carga (las del transporte de la carga primero), con sus avisos.
+    transporte_id: el coordinador de un transporte solo ve sus unidades."""
+    f = obtener(cid)
     salida = []
     for u in logica.estado_dia(fecha)["filas"]:
-        if u["estado"] != "disponible":
+        if u["estado"] != "disponible" or (transporte_id and u["transporte_id"] != transporte_id):
             continue
-        avisos = []                                 # nivel «mal» = no sirve; «ineficiente» = sirve pero desperdicia
-        if refri and u["tipo"] != "refri":
-            avisos.append({"nivel": "mal", "texto": "la carga es en cámara (CAMARA) y la unidad es seca"})
-        if not refri and u["tipo"] == "refri" and f.get("temp"):
-            avisos.append({"nivel": "ineficiente", "texto": "ineficiente: unidad refrigerada para una carga seca (NOCAMARA)"})
-        upl = u["pallets"] or 0
-        sobran = upl - pl if pl and upl else 0
-        if pl and upl and upl < pl:
-            avisos.append({"nivel": "mal", "texto": f"no entra: la unidad lleva {upl} pallets y la carga tiene {pl}"})
-        elif sobran > 0:
-            avisos.append({"nivel": "ineficiente", "texto": f"ineficiente: sobran {sobran} pallets (unidad de {upl}, carga de {pl})"})
-        if u["bloqueado"]:
-            avisos.append({"nivel": "mal", "texto": "bloqueada: " + (u["bloqueo_motivo"] or "")})
-        nivel = "mal" if any(a["nivel"] == "mal" for a in avisos) else "ineficiente" if avisos else "ok"
+        nivel, avisos, sobran = evaluar(f, u)
         salida.append({**{k: u[k] for k in ("patente", "patente2", "patente3", "transporte_id", "transporte", "tipo", "pallets",
                                             "eta", "chofer_dni", "chofer_nombre", "configuracion", "bloqueado")},
-                       "avisos": avisos, "nivel": nivel, "ok": nivel == "ok", "sobran": max(sobran, 0)})
-    orden = {"ok": 0, "ineficiente": 1, "mal": 2}
-    salida.sort(key=lambda u: (orden[u["nivel"]], u["sobran"], u["eta"] or "9", u["transporte"] or ""))
-    return {"carga": f, "refri": refri, "pl": pl, "unidades": salida}
+                       "avisos": avisos, "nivel": nivel, "ok": nivel == "ok", "sobran": sobran,
+                       "del_transporte": bool(f["transporte_id"]) and u["transporte_id"] == f["transporte_id"]})
+    salida.sort(key=lambda u: (not u["del_transporte"], ORDEN[u["nivel"]], u["sobran"], u["eta"] or "9", u["transporte"] or ""))
+    return {"carga": f, "refri": es_refri(f), "pl": _pl(f), "unidades": salida}
 
 
-def asignar(cid, patente, usuario, fecha=None):
+def cargas_para_unidad(patente, base=None, transporte_id=None, fecha=None):
+    """Cargas pendientes de unidad (de hoy en adelante, o sin fecha) para asignarle esta unidad: las de la base elegida.
+    transporte_id: el coordinador solo ve las cargas que el analista le asignó a su transporte."""
+    p = logica.norm_patente(patente)
+    u = next((x for x in logica.estado_dia(fecha)["filas"] if x["patente"] == p), None)
+    if not u or u["estado"] != "disponible":
+        raise logica.Error(f"{p} no está disponible hoy.")
+    if transporte_id and u["transporte_id"] != transporte_id:
+        raise logica.Error("Esa unidad no es de tu transporte.")
+    desde = (date.fromisoformat(db.hoy()) - timedelta(days=1)).isoformat()
+    q, a = """SELECT * FROM crono WHERE uso_id IS NULL AND facturada=0 AND (fecha_p_iso IS NULL OR fecha_p_iso >= ?)""", [desde]
+    if base:
+        q += " AND base=? COLLATE NOCASE"; a.append(base)
+    if transporte_id:
+        q += " AND transporte_id=?"; a.append(transporte_id)
+    with closing(db.con()) as c:
+        filas = [dict(r) for r in c.execute(q, a)]
+    salida = []
+    for f in filas:
+        nivel, avisos, sobran = evaluar(f, u)
+        otro = bool(f["transporte_id"]) and f["transporte_id"] != u["transporte_id"]
+        salida.append({**f, "nivel": nivel, "avisos": avisos, "sobran": sobran, "de_otro_transporte": otro,
+                       "del_transporte": f["transporte_id"] == u["transporte_id"]})
+    salida.sort(key=lambda f: (not f["del_transporte"], f["de_otro_transporte"], ORDEN[f["nivel"]], f["fecha_p_iso"] or "9",
+                               f["hora_p"] or "", f["carga"]))
+    bases = sorted({f["base"] for f in filas}) if not base else None
+    return {"unidad": u, "cargas": salida, "bases": bases}
+
+
+def asignar(cid, patente, usuario, fecha=None, rol="analista", transporte_id=None):
+    """Asigna una unidad del disponible a la carga (se descuenta y completa la fila). transporte_id = lo hace el
+    coordinador: la carga tiene que estar asignada a su transporte y la unidad tiene que ser suya."""
     f = obtener(cid)
     if f["facturada"]:
         raise logica.Error("Esa carga ya está facturada.")
     if f["uso_id"]:
         raise logica.Error("Esa carga ya tiene una unidad asignada: quitala primero.")
+    if transporte_id:
+        if f["transporte_id"] != transporte_id:
+            raise logica.Error("Esa carga no está asignada a tu transporte.")
+        u0 = next((x for x in logica.estado_dia(fecha)["filas"] if x["patente"] == logica.norm_patente(patente)), None)
+        if not u0 or u0["transporte_id"] != transporte_id:
+            raise logica.Error("Esa unidad no es de tu transporte.")
     uso = logica.usar(patente, {"destino": f["base"], "viaje": f["carga"], "planta": f["base"],
-                                "detalle": (f.get("cliente") or "")[:300], "_crono": True}, usuario, fecha)
+                                "detalle": (f.get("cliente") or "")[:300], "_crono": True, "_rol": rol}, usuario, fecha)
     u = next((x for x in logica.estado_dia(uso["fecha"])["filas"] if x["patente"] == uso["patente"]), {})
     remolques = " / ".join(x for x in (u.get("patente2"), u.get("patente3")) if x)
     cambios = {"transporte_id": uso["transporte_id"], "transporte": uso["transporte"], "chofer": u.get("chofer_nombre") or "",
@@ -350,19 +416,45 @@ def asignar(cid, patente, usuario, fecha=None):
     return obtener(cid)
 
 
-def quitar(cid, usuario):
+def quitar(cid, usuario, rol="analista", transporte_id=None):
+    """Quita la UNIDAD (vuelve al disponible). La carga sigue asignada a su transporte."""
+    f = obtener(cid)
+    if f["facturada"]:
+        raise logica.Error("Esa carga ya está facturada.")
+    if transporte_id and f["transporte_id"] != transporte_id:
+        raise logica.Error("Esa carga no está asignada a tu transporte.")
+    if f["uso_id"]:
+        try:
+            logica.anular_uso(f["uso_id"], usuario, rol)        # la unidad vuelve al disponible (y se anota)
+        except logica.Error:
+            pass
+    vacio = {k: None for k in UNIDAD} | {"uso_id": None, "asignado_por": None, "asignado_en": None,
+                                          "actualizado": db.ahora_iso(), "actualizado_por": usuario}
+    with closing(db.con()) as c, c:
+        c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in vacio)} WHERE id=?", [*vacio.values(), cid])
+    return obtener(cid)
+
+
+def asignar_transporte(cid, transporte_id, usuario):
+    """El analista (dueño de la carga) se la da a un transporte; después el coordinador o el analista eligen la unidad.
+    transporte_id vacío = sacarle la carga al transporte (si no tiene unidad asignada)."""
     f = obtener(cid)
     if f["facturada"]:
         raise logica.Error("Esa carga ya está facturada.")
     if f["uso_id"]:
-        try:
-            logica.anular_uso(f["uso_id"], usuario)        # la unidad vuelve al disponible
-        except logica.Error:
-            pass
-    vacio = {k: None for k in ASIGNACION} | {"uso_id": None, "asignado_por": None, "asignado_en": None,
-                                              "actualizado": db.ahora_iso(), "actualizado_por": usuario}
+        raise logica.Error("La carga ya tiene una unidad asignada: quitá la unidad primero.")
+    t = logica.transporte(transporte_id) if transporte_id else None
+    if transporte_id and not t:
+        raise logica.Error("No existe ese transporte.")
+    cambios = {"transporte_id": t["id"] if t else None, "transporte": t["nombre"] if t else None,
+               "actualizado": db.ahora_iso(), "actualizado_por": usuario}
+    if not t:
+        cambios.update({k: None for k in UNIDAD})
     with closing(db.con()) as c, c:
-        c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in vacio)} WHERE id=?", [*vacio.values(), cid])
+        c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), cid])
+    registro.anotar("asigno_carga_transporte" if t else "quito_carga_transporte", usuario, "analista",
+                    t or (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
+                    anterior=f["transporte"] if t and f["transporte"] and f["transporte_id"] != t["id"] else None)
     return obtener(cid)
 
 
@@ -386,7 +478,7 @@ def desde_uso(uso):
 
 def al_anular_uso(uso_id):
     """Si anulan el uso desde el panel, la fila del crono queda sin asignar."""
-    vacio = {k: None for k in ASIGNACION} | {"uso_id": None, "asignado_por": None, "asignado_en": None, "actualizado": db.ahora_iso()}
+    vacio = {k: None for k in UNIDAD} | {"uso_id": None, "asignado_por": None, "asignado_en": None, "actualizado": db.ahora_iso()}
     with closing(db.con()) as c, c:
         c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in vacio)} WHERE uso_id=? AND facturada=0",
                   [*vacio.values(), uso_id])
@@ -395,8 +487,12 @@ def al_anular_uso(uso_id):
 def marcar(ids, facturada, usuario):
     ids = [int(i) for i in ids][:2000]
     with closing(db.con()) as c, c:
+        filas = [dict(r) for r in c.execute(f"SELECT id, carga, base, transporte_id, transporte FROM crono WHERE id IN ({','.join('?' * len(ids))})", ids)] if ids else []
         n = c.executemany("UPDATE crono SET facturada=?, actualizado=?, actualizado_por=? WHERE id=?",
                           [(1 if facturada else 0, db.ahora_iso(), usuario, i) for i in ids]).rowcount
+    for f in filas:
+        registro.anotar("facturada" if facturada else "no_facturada", usuario, "analista", (f["transporte_id"], f["transporte"]),
+                        carga=f["carga"], base=f["base"])
     return n
 
 
@@ -413,9 +509,13 @@ def editar(cid, datos, usuario):
         cambios.update({k: logica._txt(v, 120) for k, v in (datos or {}).items() if k in ("chofer", "dni", "tractor", "semi", "pl_unidad")})
     if not cambios:
         return f
+    cambiados = {k: {"antes": f.get(k), "ahora": v} for k, v in cambios.items() if str(f.get(k) or "") != str(v or "") and k != "fecha_p_iso"}
     cambios.update(actualizado=db.ahora_iso(), actualizado_por=usuario)
     with closing(db.con()) as c, c:
         c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), cid])
+    if cambiados:
+        registro.anotar("edito_carga", usuario, "analista", (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
+                        cambios=cambiados)
     return obtener(cid)
 
 
@@ -430,6 +530,8 @@ def borrar(ids, usuario):
                 pass
         with closing(db.con()) as c, c:
             salida += c.execute("DELETE FROM crono WHERE id=?", (i,)).rowcount
+        registro.anotar("borro_carga", usuario, "analista", (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
+                        cliente=(f.get("cliente") or "")[:120])
     return salida
 
 

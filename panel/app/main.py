@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, crono, db, gcg_api, logica, respaldo, secretos, webhooks
+from . import auth, crono, db, gcg_api, logica, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -36,6 +36,7 @@ def _inicio():
     auth.DB = db.DB
     db.iniciar()
     crono.iniciar()
+    registro.iniciar()
     secretos.iniciar()
     auth.iniciar()
     respaldo.iniciar()
@@ -468,6 +469,30 @@ async def api_crono_importar(req: Request):
         return _err(e)
 
 
+@app.get(PREFIJO + "/api/crono/para-unidad")
+def api_crono_para_unidad(req: Request, patente: str, base: str = "", fecha: str = ""):
+    """«Asignar» de una unidad: al elegir la base, las cargas de esa base pendientes de unidad (con sus avisos)."""
+    _requiere(req, "gestion")
+    try:
+        return {"ok": True, **crono.cargas_para_unidad(patente, base or None, None, _fecha(fecha) if fecha else None)}
+    except logica.Error as e:
+        return _err(e)
+
+
+@app.get(PREFIJO + "/registro", response_class=HTMLResponse)
+def registro_pagina(req: Request):
+    u = _requiere(req)
+    return plantillas.TemplateResponse(req, "registro.html", {"u": u, "hoy": db.hoy(), "acciones": registro.ACCIONES,
+                                                              "transportes": logica.transportes()})
+
+
+@app.get(PREFIJO + "/api/registro")
+def api_registro(req: Request, desde: str = "", hasta: str = "", transporte_id: str = "", accion: str = "", texto: str = ""):
+    _requiere(req)
+    return registro.listar(_fecha(desde) if desde else None, _fecha(hasta) if hasta else None, _int(transporte_id) or None,
+                           accion, texto)
+
+
 @app.get(PREFIJO + "/api/crono/{cid}/candidatas")
 def api_crono_candidatas(req: Request, cid: int):
     _requiere(req, "gestion")
@@ -489,6 +514,8 @@ async def api_crono_accion(req: Request, cid: int, accion: str):
             return {"ok": True, "fila": crono.quitar(cid, u["usuario"])}
         if accion == "editar":
             return {"ok": True, "fila": crono.editar(cid, b.get("campos") or {}, u["usuario"])}
+        if accion == "transporte":                 # el analista le da la carga a un transporte (o se la saca)
+            return {"ok": True, "fila": crono.asignar_transporte(cid, _int(b.get("transporte_id")) or None, u["usuario"])}
     except logica.Error as e:
         return _err(e)
     raise HTTPException(404)
@@ -710,6 +737,45 @@ def publico_crono(token: str):
     t = _transporte_token(token)
     return {"ok": True, "transporte": t["nombre"], "filas": crono.del_transporte(t["id"]),
             "columnas": [{"campo": c, "titulo": tt} for c, tt, _ in crono.COLUMNAS]}
+
+
+# El coordinador del transporte elige qué unidad suya va a cada carga que el analista le asignó.
+@app.get(PREFIJO + "/publico/t/{token}/crono/{cid}/unidades")
+def publico_crono_unidades(token: str, cid: int):
+    t = _transporte_token(token)
+    try:
+        f = crono.obtener(cid)
+        if f["transporte_id"] != t["id"]:
+            raise logica.Error("Esa carga no está asignada a tu transporte.")
+        return {"ok": True, **crono.candidatas(cid, transporte_id=t["id"])}
+    except logica.Error as e:
+        return _err(e)
+
+
+@app.get(PREFIJO + "/publico/t/{token}/cargas-para")
+def publico_cargas_para(token: str, patente: str, base: str = ""):
+    t = _transporte_token(token)
+    try:
+        return {"ok": True, **crono.cargas_para_unidad(patente, base or None, t["id"])}
+    except logica.Error as e:
+        return _err(e)
+
+
+@app.post(PREFIJO + "/publico/t/{token}/crono/{cid}/{accion}")
+async def publico_crono_accion(token: str, cid: int, accion: str, req: Request):
+    t = _transporte_token(token)
+    quien = f"Coordinador {t['nombre']}"
+    try:
+        b = await req.json() if (await req.body()) else {}
+        if accion == "asignar":
+            crono.asignar(cid, b.get("patente"), quien, rol="transporte", transporte_id=t["id"])
+        elif accion == "quitar":
+            crono.quitar(cid, quien, rol="transporte", transporte_id=t["id"])
+        else:
+            raise HTTPException(404)
+    except logica.Error as e:
+        return _err(e)
+    return {**_mio(t), "crono": crono.del_transporte(t["id"])}
 
 
 @app.post(PREFIJO + "/publico/t/{token}/gcg/{mid}")

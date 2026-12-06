@@ -3,8 +3,9 @@
 {% block contenido %}
   <header class="cabecera-panel">
     <div><h1>📋 Cronograma de carga</h1>
-    <p class="sub">Todo el crono de la base. Al <b>asignar</b> una carga a una unidad del disponible se completan transporte, chofer, DNI,
-      tractor, semi y PL, y el transporte la ve en su link (pestaña «Crono»). <span id="estado"></span></p></div>
+    <p class="sub">Todo el crono de la base. <b>🚚 Transporte</b>: le das la carga a un transporte (la ve en su link, pestaña «Crono»).
+      <b>Asignar unidad</b>: la unidad del disponible que va (lo puede hacer el coordinador del transporte desde su link o vos acá);
+      se completan chofer, DNI, tractor, semi y PL. Todo queda en el <a href="{{ P }}/registro">Registro</a>. <span id="estado"></span></p></div>
   </header>
 
   <section class="card">
@@ -14,8 +15,8 @@
       <label for="hasta">hasta <input type="date" id="hasta"></label>
       <div class="rap"><button type="button" data-r="hoy">Hoy</button><button type="button" data-r="man">Mañana</button>
         <button type="button" data-r="3">3 días</button><button type="button" data-r="7">7 días</button></div>
-      <label for="f-estado">Estado <select id="f-estado"><option value="">Todas</option><option value="sin_asignar">Sin asignar</option>
-        <option value="asignadas">Asignadas</option><option value="facturadas">Facturadas</option></select></label>
+      <label for="f-estado">Estado <select id="f-estado"><option value="">Todas</option><option value="sin_asignar">Sin transporte</option>
+        <option value="sin_unidad">Con transporte, falta unidad</option><option value="asignadas">Con unidad</option><option value="facturadas">Facturadas</option></select></label>
       <label for="f-tte">Transporte <select id="f-tte"><option value="">Todos</option>{% for t in transportes %}<option value="{{ t.id }}">{{ t.nombre }}</option>{% endfor %}</select></label>
       <label for="f-txt">Buscar <input id="f-txt" type="search" placeholder="carga, cliente, patente…" size="16"></label>
       <button type="button" class="pri" id="btn-ver">Ver</button>
@@ -24,8 +25,9 @@
 
   <section class="kpis" aria-label="Totales">
     <div class="kpi"><b id="k-c">–</b><span>cargas</span></div>
-    <div class="kpi b"><b id="k-s">–</b><span>sin asignar</span></div>
-    <div class="kpi s"><b id="k-a">–</b><span>asignadas</span></div>
+    <div class="kpi b"><b id="k-s">–</b><span>sin transporte</span></div>
+    <div class="kpi u"><b id="k-u">–</b><span>con transporte · falta unidad</span></div>
+    <div class="kpi s"><b id="k-a">–</b><span>con unidad</span></div>
     <div class="kpi r"><b id="k-f">–</b><span>facturadas</span></div>
   </section>
   <div id="sin-vincular" class="aviso" hidden></div>
@@ -71,6 +73,15 @@
       <tbody id="a-lista"></tbody></table></div>
     <p class="suave">Son las unidades del <b>disponible de hoy</b>. Al asignar se descuentan (igual que «Asignar» del panel).</p>
     <div class="acc"><button value="cancelar">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-transporte">
+  <form method="dialog">
+    <h2 style="margin-top:0">🚚 Carga <span id="tr-carga"></span> → transporte</h2>
+    <p class="suave">El transporte la ve en su link (pestaña «Crono») y elige qué unidad va. También la podés elegir vos con «Unidad».</p>
+    <select id="tr-tte" style="width:100%"><option value="">— Sin transporte —</option>{% for t in transportes %}<option value="{{ t.id }}">{{ t.nombre }}</option>{% endfor %}</select>
+    <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="tr-ok" value="ok">Guardar</button></div>
   </form>
 </dialog>
 
@@ -153,7 +164,7 @@ async function ver() {
     const d = await api("/api/crono?" + q);
     FILAS = d.filas; SEL.clear();
     $("k-c").textContent = d.resumen.cargas; $("k-s").textContent = d.resumen.sin_asignar;
-    $("k-a").textContent = d.resumen.asignadas; $("k-f").textContent = d.resumen.facturadas;
+    $("k-a").textContent = d.resumen.asignadas; $("k-f").textContent = d.resumen.facturadas; $("k-u").textContent = d.resumen.sin_unidad;
     const sv = d.resumen.sin_vincular;
     $("sin-vincular").hidden = !sv.length || !GESTION;
     $("sin-vincular").innerHTML = "⚠ Transportes de la planilla que no reconozco (no van a ver sus cargas en el link): " +
@@ -173,13 +184,15 @@ function pintar() {
   const cuerpo = $("t-crono").tBodies[0];
   if (!FILAS.length) { cuerpo.innerHTML = '<tr><td colspan="30" class="vacio">No hay cargas en ese rango. Pegá el crono en «Cargar o actualizar el crono».</td></tr>'; return; }
   cuerpo.innerHTML = FILAS.map((f) => {
-    const acc = GESTION ? (f.facturada ? "" : f.uso_id ? `<button type="button" data-quitar="${f.id}" title="Quitar la unidad asignada (vuelve al disponible)">✖</button>`
-      : `<button type="button" class="pri" data-asignar="${f.id}">Asignar</button>`) + `<button type="button" data-editar="${f.id}" title="Editar">✏</button>` : "";
+    const acc = GESTION ? (f.facturada ? "" : f.uso_id ? `<button type="button" data-quitar="${f.id}" title="Quitar la unidad (vuelve al disponible; la carga sigue del transporte)">✖ unidad</button>`
+      : `<button type="button" data-transporte="${f.id}" title="Darle la carga a un transporte">🚚</button><button type="button" class="pri" data-asignar="${f.id}" title="Elegir la unidad del disponible">Unidad</button>`)
+      + `<button type="button" data-editar="${f.id}" title="Editar">✏</button>` : "";
     const celdas = COLUMNAS.map((c) => {
       let v = f[c.campo] ?? "";
       if (c.campo === "transporte") {
         const chip = !vacia(v) && !f.transporte_id ? ' <span class="chip warn" title="No está vinculado a un transporte del sistema">sin vincular</span>'
-          : f.uso_id ? ' <span class="chip ok" title="Asignada desde el disponible">✔</span>' : "";
+          : f.uso_id ? ' <span class="chip ok" title="Unidad asignada desde el disponible">✔</span>'
+          : f.transporte_id && vacia(f.tractor) && !f.facturada ? ' <span class="chip warn" title="El transporte todavía no eligió la unidad">falta unidad</span>' : "";
         return `<td class="tte">${esc(v)}${chip}</td>`;
       }
       return `<td class="${c.campo === "cliente" ? "cli" : ""}" title="${esc(v)}">${esc(v)}</td>`;
@@ -221,7 +234,16 @@ $("t-crono").addEventListener("click", async (e) => {
     if (!confirm("¿Quitar la unidad asignada? Vuelve al disponible.")) return;
     try { await api(`/api/crono/${t.dataset.quitar}/quitar`, {}); ver(); } catch (er) { alert(er.message); }
   } else if (t.dataset.editar) abrirEditar(Number(t.dataset.editar));
+  else if (t.dataset.transporte) {
+    ACTUAL = Number(t.dataset.transporte); const f = FILAS.find((x) => x.id === ACTUAL);
+    $("tr-carga").textContent = f.carga; $("tr-tte").value = f.transporte_id || ""; $("d-transporte").showModal();
+  }
 });
+$("tr-ok").onclick = async (e) => {
+  e.preventDefault();
+  try { await api(`/api/crono/${ACTUAL}/transporte`, { transporte_id: $("tr-tte").value || null }); $("d-transporte").close(); ver(); }
+  catch (er) { alert(er.message); }
+};
 async function abrirAsignar(id) {
   ACTUAL = id;
   try {
@@ -235,7 +257,7 @@ async function abrirAsignar(id) {
 function listarCand() {
   const q = $("a-buscar").value.trim().toLowerCase();
   const v = CAND.filter((u) => !q || [u.transporte, u.patente, u.patente2, u.patente3, u.chofer_nombre, u.chofer_dni].join(" ").toLowerCase().includes(q));
-  $("a-lista").innerHTML = v.map((u, i) => `<tr class="nivel-${u.nivel}"><td>${esc(u.transporte)} ${u.nivel === "ok" ? '<span class="chip ok">justo</span>' : u.nivel === "ineficiente" ? '<span class="chip warn">ineficiente</span>' : '<span class="chip bad">no sirve</span>'}</td>
+  $("a-lista").innerHTML = v.map((u, i) => `<tr class="nivel-${u.nivel}"><td>${esc(u.transporte)}${u.del_transporte ? ' <span class="chip ok" title="Es del transporte al que asignaste la carga">su transporte</span>' : ""} ${u.nivel === "ok" ? '<span class="chip ok">justo</span>' : u.nivel === "ineficiente" ? '<span class="chip warn">ineficiente</span>' : '<span class="chip bad">no sirve</span>'}</td>
     <td class="pat">${esc([u.patente, u.patente2, u.patente3].filter(Boolean).join(" + "))}</td><td>${u.tipo === "refri" ? "❄ refri" : "seco"}</td>
     <td class="n">${u.pallets}</td><td>${esc((u.eta || "").replace("T", " ").slice(5, 16))}</td><td>${esc(u.chofer_nombre || u.chofer_dni || "—")}
     ${u.avisos.map((a) => `<small class="${a.nivel}">${a.nivel === "mal" ? "⛔" : "⚠"} ${esc(a.texto)}</small>`).join("")}</td>
@@ -246,6 +268,8 @@ $("a-buscar").oninput = listarCand;
 $("a-lista").onclick = async (e) => {
   const p = e.target.dataset.elegir; if (!p) return;
   const u = CAND.find((x) => x.patente === p);
+  const fc = FILAS.find((x) => x.id === ACTUAL);
+  if (fc && fc.transporte_id && u.transporte_id !== fc.transporte_id && !confirm(`La carga está asignada a ${fc.transporte} y la unidad es de ${u.transporte}.\n\n¿Pasar la carga a ${u.transporte}?`)) return;
   if (u.avisos.length && !confirm(`${u.nivel === "mal" ? "⛔ Esta unidad no sirve para esta carga" : "⚠ Asignación ineficiente"}:\n- ${u.avisos.map((a) => a.texto).join("\n- ")}\n\n¿Asignar igual?`)) return;
   try { await api(`/api/crono/${ACTUAL}/asignar`, { patente: p }); $("d-asignar").close(); ver(); } catch (er) { alert(er.message); }
 };
