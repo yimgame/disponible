@@ -145,6 +145,7 @@
     <datalist id="mis-unidades"></datalist><datalist id="mis-remolques"></datalist><datalist id="mis-choferes"></datalist>
     <p id="autollenado" class="hint" hidden></p>
     <div id="alertas" hidden></div>
+    <div id="gcg-form" hidden></div>
     <div>
       <div class="seg" role="group" aria-label="Tipo">
         <button type="button" data-v="refri" aria-pressed="false">❄ Refrigerado</button>
@@ -299,10 +300,14 @@ function revisar() {
   tAlert = setTimeout(async () => {
     const ps = patentesForm(), dni = $('chofer').value.replace(/\D/g, '');
     const validas = ps.filter(p => /^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{5,8}$/.test(p));
-    if (!validas.length) { mostrarAlertas([]); return; }
-    try { const q = new URLSearchParams({ patente: ps[0] || '', patente2: ps[1] || '', patente3: ps[2] || '', dni });
+    if (!validas.length) { mostrarAlertas([]); $('gcg-form').hidden = true; return; }
+    try { const q = new URLSearchParams({ patente: ps[0] || '', patente2: ps[1] || '', patente3: ps[2] || '', dni, config: $('config').value });
       const r = await fetch(`${API}/alertas?${q}`); const d = await r.json();
       mostrarAlertas(d.alertas);
+      // documentación en GCG de cada unidad y del chofer (lo mismo que ve el analista)
+      const g = d.gcg, hay = g && [...(g.unidades || []), g.chofer].filter(Boolean).some(x => x.color !== 'sin_dato');
+      $('gcg-form').hidden = !hay;
+      $('gcg-form').innerHTML = hay ? '<p class="hint" style="margin:.2rem 0 0"><b>Documentación en GCG</b> — lo que tenés vencido o por vencer:</p>' + gcgHtml(g, true) : '';
       // tipo y pallets del maestro de unidades (la última del equipo: semi, acoplado o el chasis); lo tocado a mano no se pisa
       if (d.unidad) { if (d.unidad.tipo && !tocados.has('tipo')) setTipo(d.unidad.tipo); if (d.unidad.pallets && !tocados.has('pallets')) $('pallets').value = d.unidad.pallets; }
     } catch { /* sin conexión: se valida al enviar */ }
