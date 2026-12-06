@@ -175,16 +175,27 @@ def dueno_unidad(patente, t, en_vivo=True):
         r = gcg_api.consultar("unidad", p)
         con = (r.get("contratista") or {}) if r.get("ok") else {}
         if con.get("cuit"):
-            if con["cuit"] != cuit_t:
-                return {"nivel": "bloqueo", "dueno": True, "texto": f"La unidad {p} figura en GCG a nombre de {con.get('nombre') or 'otro contratista'}"
-                        f" (CUIT {con['cuit']}), no de {t['nombre']}: solo podés poner disponibles tus unidades."}
+            if con["cuit"] != cuit_t:          # al transporte no se le dice de quién es (eso lo ve el analista en Consulta)
+                return {"nivel": "bloqueo", "dueno": True, "texto": f"La unidad {p} no corresponde a tu transporte: solo podés poner disponibles tus unidades."}
             return None
     u = info_unidad(p)["unidad"]
     prov_t = re.sub(r"\D", "", str(t.get("nro_proveedor") or ""))
     if u and u.get("nro_proveedor") and prov_t and u["nro_proveedor"] != prov_t:
-        rs = (proveedor(u["nro_proveedor"]) or {}).get("razon_social") or u.get("transportista")
-        return {"nivel": "bloqueo", "dueno": True, "texto": f"La unidad {p} es del proveedor Nº {u['nro_proveedor']}"
-                f"{' (' + rs + ')' if rs else ''}, no de {t['nombre']}: solo podés poner disponibles tus unidades."}
+        return {"nivel": "bloqueo", "dueno": True, "texto": f"La unidad {p} no corresponde a tu transporte: solo podés poner disponibles tus unidades."}
+    return None
+
+
+def dueno_chofer(dni, t, en_vivo=True):
+    """¿El chofer es del transporte? Con GCG: el contratista del trabajador tiene que tener el CUIT del transporte."""
+    from . import gcg_api
+    d = norm_dni(dni)
+    cuit_t = cuit_transporte(t)
+    if not (d and t and cuit_t and en_vivo and gcg_api.activo()):
+        return None
+    r = gcg_api.consultar("chofer", d)
+    con = (r.get("contratista") or {}) if r.get("ok") else {}
+    if con.get("cuit") and con["cuit"] != cuit_t:
+        return {"nivel": "bloqueo", "dueno": True, "texto": f"El chofer DNI {d} no corresponde a tu transporte: solo podés informar choferes tuyos."}
     return None
 
 
@@ -212,6 +223,9 @@ def alertas(patentes, dni=None, en_vivo=True, fresco=False, forzar_vivo=False, t
             out.append({"nivel": "bloqueo", "texto": f"Unidad bloqueada: {b['motivo'] or 'sin motivo'} ({b['origen']}){cual}"})
         out += _alertas_semaforo("unidad", patente, iu["gcg"], en_vivo, fresco, forzar_vivo, cual)
     if dni:
+        dch = dueno_chofer(dni, transporte, en_vivo)
+        if dch:
+            out.append(dch)
         ic = info_chofer(dni)
         for b in ic["bloqueos"]:
             out.append({"nivel": "bloqueo", "texto": f"Chofer bloqueado: {b['motivo'] or 'sin motivo'} ({b['origen']})"})

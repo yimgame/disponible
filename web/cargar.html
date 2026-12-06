@@ -280,7 +280,8 @@ async function cargar() {
 function mostrarAlertas(al) {
   const c = $('alertas');
   c.innerHTML = (al || []).map(a => `<p class="${a.nivel === 'bloqueo' ? 'bloq' : 'avis'}">${a.nivel === 'bloqueo' ? '⛔' : '⚠'} ${esc(a.texto)}</p>`).join('') +
-    ((al || []).some(a => a.nivel === 'bloqueo') ? '<p class="avis">Igual podés informarla: queda marcada como bloqueada en el disponible.</p>' : '');
+    ((al || []).some(a => a.dueno) ? '<p class="bloq">No se puede informar: corregí la patente o el DNI.</p>'
+      : (al || []).some(a => a.nivel === 'bloqueo') ? '<p class="avis">Igual podés informarla: queda marcada como bloqueada en el disponible.</p>' : '');
   c.hidden = !c.innerHTML; c.style.display = c.hidden ? '' : 'grid'; c.style.gap = '.4rem';
 }
 let tAlert;
