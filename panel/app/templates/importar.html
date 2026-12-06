@@ -91,7 +91,13 @@ async function leer(tipo, archivo) {
     const tit = filas[iTit].map(norm), idx = {};
     for (const [campo, ns] of Object.entries(def.campos)) { for (const n of ns) { const i = tit.findIndex((t) => coincide(t, [n])); if (i >= 0) { idx[campo] = i; break; } } }
     const docs = tipo === "gcg" ? tit.map((t, i) => (t && !GCG_FIJAS.includes(t) ? i : -1)).filter((i) => i >= 0) : [];
-    const datos = filas.slice(iTit + 1).map((r) => {
+    // El ABM de unidades puede traer filas ARRIBA de la fila de títulos (mismas columnas, sin títulos): también van.
+    let cuerpo = filas.slice(iTit + 1);
+    if (tipo === "unidades" && idx.patente !== undefined) {
+      const arriba = filas.slice(0, iTit).filter((r) => String(r[idx.patente] ?? "").trim() && (idx.tipo_equipo === undefined || String(r[idx.tipo_equipo] ?? "").trim()));
+      cuerpo = arriba.concat(cuerpo);
+    }
+    const datos = cuerpo.map((r) => {
       const o = Object.fromEntries(Object.entries(idx).map(([k, i]) => [k, r[i] ?? ""]));
       if (docs.length) o.documentos = Object.fromEntries(docs.map((i) => [String(filas[iTit][i]).trim(), r[i] ?? ""]));
       return o;

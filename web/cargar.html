@@ -132,6 +132,9 @@
     <label for="patente3" id="w-p3" hidden><span id="l-p3">Unidad 3 · Semi</span>
       <input id="patente3" class="pat-in" type="text" list="mis-remolques" autocomplete="off" placeholder="AD789GH" maxlength="10">
     </label>
+    <label for="chofer">DNI del chofer (opcional) <span class="hint">se controla con la unidad</span>
+      <input id="chofer" type="tel" inputmode="numeric" maxlength="12" placeholder="ej. 30123456" autocomplete="off" list="mis-choferes">
+    </label>
     <datalist id="mis-unidades"></datalist><datalist id="mis-remolques"></datalist><datalist id="mis-choferes"></datalist>
     <p id="autollenado" class="hint" hidden></p>
     <div id="alertas" hidden></div>
@@ -146,9 +149,6 @@
     </label>
     <label for="eta">Llegada estimada (ETA) <span class="hint">fecha y hora en que la unidad llega a cargar</span>
       <input id="eta" type="datetime-local">
-    </label>
-    <label for="chofer">DNI del chofer (opcional)
-      <input id="chofer" type="tel" inputmode="numeric" maxlength="12" placeholder="ej. 30123456" autocomplete="off" list="mis-choferes">
     </label>
     <label for="comentario">Comentario (opcional)
       <input id="comentario" type="text" maxlength="200" placeholder="ej. se rompió, sin chofer…">
@@ -294,7 +294,8 @@ function revisar() {
     try { const q = new URLSearchParams({ patente: ps[0] || '', patente2: ps[1] || '', patente3: ps[2] || '', dni });
       const r = await fetch(`${API}/alertas?${q}`); const d = await r.json();
       mostrarAlertas(d.alertas);
-      if (d.unidad) { if (d.unidad.tipo && !tipo) setTipo(d.unidad.tipo); if (d.unidad.pallets && !$('pallets').value) $('pallets').value = d.unidad.pallets; }
+      // tipo y pallets del maestro de unidades (la última del equipo: semi, acoplado o el chasis); lo tocado a mano no se pisa
+      if (d.unidad) { if (d.unidad.tipo && !tocados.has('tipo')) setTipo(d.unidad.tipo); if (d.unidad.pallets && !tocados.has('pallets')) $('pallets').value = d.unidad.pallets; }
     } catch { /* sin conexión: se valida al enviar */ }
   }, 350);
 }
