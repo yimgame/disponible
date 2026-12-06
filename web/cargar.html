@@ -368,6 +368,8 @@ $('eta').min = ahoraLocal(-24 * 60); $('eta').value = ahoraLocal(60);
 // ---------------------------------------------------------------- pestaña Crono: solo las cargas de este transporte
 let CRONO = [];
 const dmy = (iso) => iso ? iso.split('-').reverse().join('/') : '';
+// refrigerada si dice CAMARA al menos una vez (aunque también diga NOCAMA); seca solo con NOCAMA / NOCAMARA
+const esRefri = (t) => String(t || '').toUpperCase().replace(/NO[\s._-]*CAMA/g, 'NOCAMA').split(/[^A-Z]+/).some((p) => ['CAMARA', 'CAMA', 'REFRI', 'REFRIGERADO', 'REFRIGERADA', 'FRIO'].includes(p));
 function tab(t) {
   document.body.classList.toggle('tab-crono', t === 'crono');
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
@@ -393,7 +395,7 @@ async function cargarCrono() {
         <div class="t"><span class="num">Carga ${esc(f.carga)}</span><span class="cuando">🕒 ${esc(f.fecha_p || '')} ${esc(f.hora_p || '')} · ${esc(f.base)}</span></div>
         ${f.cliente ? `<div class="cli">${esc(f.cliente)}</div>` : ''}
         <div class="d">${f.pl ? `<span><b>${esc(f.pl)}</b> pallets</span>` : ''}${f.kg ? `<span><b>${esc(f.kg)}</b> kg</span>` : ''}
-          ${f.temp ? `<span>${/CAMARA/i.test(f.temp) && !/NO\s*CAMA/i.test(f.temp) ? '❄ ' : ''}${esc(f.temp)}</span>` : ''}
+          ${f.temp ? `<span>${esRefri(f.temp) ? '❄ ' : ''}${esc(f.temp)}</span>` : ''}
           ${f.fecha_t || f.hora_t ? `<span>Turno: <b>${esc(f.fecha_t || '')} ${esc(f.hora_t || '')}</b></span>` : ''}
           ${f.observacion ? `<span>${esc(f.observacion)}</span>` : ''}
           ${f.custodia && !['-', '--'].includes(f.custodia.trim()) ? `<span>Custodia: <b>${esc(f.custodia)}</b></span>` : ''}

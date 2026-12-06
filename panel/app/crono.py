@@ -44,7 +44,6 @@ COLUMNAS = [
 ]
 CAMPOS = [c for c, _, _ in COLUMNAS]
 ASIGNACION = ("transporte_id", "transporte", "chofer", "dni", "tractor", "semi", "pl_unidad")
-REFRI = re.compile(r"CAMARA|REFRI|FRIO|FRÍO", re.I)
 
 
 def norm(t):
@@ -275,7 +274,10 @@ def obtener(cid):
 
 # ------------------------------------------------------------------ asignar una unidad del disponible
 def es_refri(fila):
-    return bool(REFRI.search(fila.get("temp") or "")) and not re.search(r"NO\s*CAMA", fila.get("temp") or "", re.I)
+    """Columna TEMP: refrigerada si dice CAMARA al menos una vez («CAMARA», «CAMARA,NOCAMA», «NOCAMA,CAMARA»);
+    seca solo si dice NOCAMA / NOCAMARA y nada más. Se lee palabra por palabra («NO CAMARA» cuenta como NOCAMARA)."""
+    t = re.sub(r"NO[\s._-]*CAMA", "NOCAMA", unicodedata.normalize("NFD", str(fila.get("temp") or "")).encode("ascii", "ignore").decode().upper())
+    return any(p in ("CAMARA", "CAMA", "REFRI", "REFRIGERADO", "REFRIGERADA", "FRIO") for p in re.split(r"[^A-Z]+", t))
 
 
 def candidatas(cid, fecha=None):
