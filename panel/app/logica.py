@@ -77,7 +77,13 @@ def guardar_transporte(datos, tid=None):
     nombre = _txt(datos.get("nombre"), 80)
     if len(nombre) < 2:
         raise Error("Poné el nombre del transporte.")
+    cuit = re.sub(r"\D", "", str(datos.get("cuit") or ""))
+    if not cuit and datos.get("nro_proveedor"):
+        cuit = (proveedor(datos.get("nro_proveedor")) or {}).get("cuit") or ""
+    if cuit and len(cuit) != 11:
+        raise Error("El CUIT tiene que tener 11 números.")
     campos = {"nombre": nombre, "nro_proveedor": re.sub(r"\D", "", str(datos.get("nro_proveedor") or "").split(".")[0]) or None,
+              "cuit": cuit or None,
               "cuota_dia": max(0, min(500, int(float(datos.get("cuota_dia") or 0)))),
               "telefono": re.sub(r"[^\d+]", "", str(datos.get("telefono") or ""))[:20],
               "activo": 0 if str(datos.get("activo", "1")) in ("0", "false", "False") else 1,
@@ -128,7 +134,8 @@ def info_unidad(patente):
         u = c.execute("SELECT * FROM unidades WHERE patente=?", (p,)).fetchone()
         b = [dict(r) for r in c.execute("SELECT * FROM bloqueos WHERE tipo='unidad' AND clave=? AND activo=1", (p,))]
         g = c.execute("SELECT * FROM gcg WHERE tipo='vehiculo' AND clave=?", (p,)).fetchone()
-    return {"patente": p, "unidad": dict(u) if u else None, "bloqueos": b, "gcg": dict(g) if g else None}
+    return {"patente": p, "unidad": dict(u) if u else None, "bloqueos": b, "gcg": dict(g) if g else None,
+            "proveedor": proveedor(u["nro_proveedor"]) if u and u["nro_proveedor"] else None}
 
 
 def info_chofer(dni):
@@ -139,7 +146,49 @@ def info_chofer(dni):
     return {"dni": d, "bloqueos": b, "gcg": dict(g) if g else None}
 
 
-def alertas(patentes, dni=None, en_vivo=True, fresco=False, forzar_vivo=False):
+def proveedor(nro):
+    nro = re.sub(r"\D", "", str(nro or "").split(".")[0])
+    if not nro:
+        return None
+    with closing(db.con()) as c:
+        r = c.execute("SELECT * FROM proveedores WHERE nro=?", (nro,)).fetchone()
+    return dict(r) if r else None
+
+
+def cuit_transporte(t):
+    cuit = re.sub(r"\D", "", str((t or {}).get("cuit") or ""))
+    if not cuit and t and t.get("nro_proveedor"):
+        cuit = (proveedor(t["nro_proveedor"]) or {}).get("cuit") or ""
+    return cuit
+
+
+def dueno_unidad(patente, t, en_vivo=True):
+    """¿La unidad es del transporte que la carga? Primero GCG (contratista: CUIT) contra el CUIT del transporte; si no hay
+    CUIT o GCG no contesta, el Nº de proveedor del maestro / de la planilla de JDE contra el del transporte.
+    Devuelve una alerta de bloqueo, un aviso o None (es suya o no hay con qué comparar)."""
+    from . import gcg_api
+    p = norm_patente(patente)
+    if not t:
+        return None
+    cuit_t = cuit_transporte(t)
+    if en_vivo and gcg_api.activo() and cuit_t:
+        r = gcg_api.consultar("unidad", p)
+        con = (r.get("contratista") or {}) if r.get("ok") else {}
+        if con.get("cuit"):
+            if con["cuit"] != cuit_t:
+                return {"nivel": "bloqueo", "dueno": True, "texto": f"La unidad {p} figura en GCG a nombre de {con.get('nombre') or 'otro contratista'}"
+                        f" (CUIT {con['cuit']}), no de {t['nombre']}: solo podés poner disponibles tus unidades."}
+            return None
+    u = info_unidad(p)["unidad"]
+    prov_t = re.sub(r"\D", "", str(t.get("nro_proveedor") or ""))
+    if u and u.get("nro_proveedor") and prov_t and u["nro_proveedor"] != prov_t:
+        rs = (proveedor(u["nro_proveedor"]) or {}).get("razon_social") or u.get("transportista")
+        return {"nivel": "bloqueo", "dueno": True, "texto": f"La unidad {p} es del proveedor Nº {u['nro_proveedor']}"
+                f"{' (' + rs + ')' if rs else ''}, no de {t['nombre']}: solo podés poner disponibles tus unidades."}
+    return None
+
+
+def alertas(patentes, dni=None, en_vivo=True, fresco=False, forzar_vivo=False, transporte=None):
     """[{nivel: bloqueo|aviso, texto}] para mostrarle al transporte y guardar en el disponible.
     patentes: una patente o la lista del equipo (tractor, semi, acoplado…). Semáforo GCG: rojo bloquea, amarillo avisa."""
     if isinstance(patentes, str) or patentes is None:
@@ -149,6 +198,9 @@ def alertas(patentes, dni=None, en_vivo=True, fresco=False, forzar_vivo=False):
     out = []
     for patente in patentes:
         cual = f" ({norm_patente(patente)})" if varias else ""
+        d = dueno_unidad(patente, transporte, en_vivo)
+        if d:
+            out.append(d)
         iu = info_unidad(patente)
         u = iu["unidad"]
         if u and u["bloqueado"]:
@@ -416,7 +468,10 @@ def registrar_movimiento(t, b, informante="link"):
         if config == "chasis_solo" and not PALLETS_CHASIS_SOLO[0] <= pallets <= PALLETS_CHASIS_SOLO[1]:
             raise Error(f"Un chasis / balancín solo lleva de {PALLETS_CHASIS_SOLO[0]} a {PALLETS_CHASIS_SOLO[1]} pallets.")
     eta = _eta(b.get("eta")) if accion == "agrega" else ""
-    al = alertas(patentes, dni) if accion == "agrega" else []
+    al = alertas(patentes, dni, transporte=t) if accion == "agrega" else []
+    duenos = [a["texto"] for a in al if a.get("dueno")]
+    if duenos:                                   # la unidad no es del transporte: no se acepta
+        raise Error(duenos[0])
     bloq = [a["texto"] for a in al if a["nivel"] == "bloqueo"]
     ahora = db.ahora()
     gch = info_chofer(dni)["gcg"] if dni else None
@@ -615,6 +670,9 @@ def usar(patente, datos, usuario, fecha=None):
         uso["id"] = c.execute(f"INSERT INTO usos ({', '.join(uso)}) VALUES ({', '.join('?' * len(uso))})",
                               list(uso.values())).lastrowid
     webhooks.enviar("uso", uso)
+    if not datos.get("_crono"):                  # «Asignar» con base + nº de carga del crono → completa esa fila
+        from . import crono
+        crono.desde_uso(uso)
     return uso
 
 
@@ -625,6 +683,8 @@ def anular_uso(uid, usuario):
             raise Error("No existe ese uso (o ya estaba anulado).")
         c.execute("UPDATE usos SET anulado=1, anulado_por=?, anulado_en=? WHERE id=?", (usuario, db.ahora_iso(), uid))
     webhooks.enviar("uso_anulado", {**dict(r), "anulado_por": usuario})
+    from . import crono
+    crono.al_anular_uso(uid)
 
 
 def listar(tabla, desde, hasta, transporte_id=None):
@@ -742,19 +802,59 @@ def importar_gcg(filas, simular=True):
     return r
 
 
+def importar_proveedores(filas, simular=True):
+    """Maestro de proveedores: NRO DE PROVEEDOR, RAZON SOCIAL, CUIT (+ estado, tipo de servicio, mail, teléfono, provincia).
+    Completa el CUIT de los transportes que tienen el nº de proveedor y no tenían CUIT."""
+    r = {"proveedores": 0, "con_cuit": 0, "invalidas": 0, "transportes_cuit": 0}
+    ahora = db.ahora_iso()
+    filas_ok = {}
+    for f in filas:
+        nro = re.sub(r"\D", "", str(f.get("nro") or "").split(".")[0])
+        if not nro:
+            r["invalidas"] += 1
+            continue
+        cuit = re.sub(r"\D", "", str(f.get("cuit") or ""))[:11]
+        filas_ok[nro] = {"nro": nro, "razon_social": _txt(f.get("razon_social"), 120) or None, "cuit": cuit if len(cuit) == 11 else None,
+                         "estado": _txt(f.get("estado"), 40) or None, "tipo_servicio": _txt(f.get("tipo_servicio"), 60) or None,
+                         "mail": _txt(f.get("mail"), 200) or None, "telefono": _txt(f.get("telefono"), 60) or None,
+                         "provincia": _txt(f.get("provincia"), 60) or None, "actualizado": ahora}
+    r["proveedores"] = len(filas_ok)
+    r["con_cuit"] = sum(1 for x in filas_ok.values() if x["cuit"])
+    with closing(db.con()) as c, c:
+        tts = [dict(t) for t in c.execute("SELECT id, nro_proveedor, cuit FROM transportes")]
+        r["transportes_cuit"] = sum(1 for t in tts if not t["cuit"] and (filas_ok.get(t["nro_proveedor"] or "") or {}).get("cuit"))
+        if simular:
+            return r
+        for fila in filas_ok.values():
+            c.execute(f"INSERT OR REPLACE INTO proveedores ({', '.join(fila)}) VALUES ({', '.join('?' * len(fila))})", list(fila.values()))
+        for t in tts:
+            cuit = (filas_ok.get(t["nro_proveedor"] or "") or {}).get("cuit")
+            if not t["cuit"] and cuit:
+                c.execute("UPDATE transportes SET cuit=? WHERE id=?", (cuit, t["id"]))
+    return r
+
+
 def importar_bloqueados(filas, usuario, simular=True, reemplazar=True):
     """Lista de bloqueados (patente y/o DNI + motivo). reemplazar: la lista nueva reemplaza a la anterior volcada."""
-    r = {"unidades": 0, "choferes": 0, "invalidas": 0, "desactivados": 0}
-    nuevos = []
+    r = {"unidades": 0, "choferes": 0, "invalidas": 0, "desactivados": 0, "duenos": 0}
+    nuevos, duenos = [], {}
     for f in filas:
+        if f.get("id_vehiculo") and not (f.get("patente") or f.get("dni")):     # exporte de JDE: una sola columna
+            idv = str(f.get("id_vehiculo")).strip()
+            es_chofer = str(f.get("tp_veh") or "").strip().upper().startswith("COND") or re.fullmatch(r"\d{6,9}", idv)
+            f = {**f, ("dni" if es_chofer else "patente"): idv}
         p, d = norm_patente(f.get("patente")), norm_dni(f.get("dni"))
-        motivo = _txt(f.get("motivo"), 300)
+        motivo = _txt(f.get("motivo"), 300) or "Bloqueado en JDE"
+        prov = re.sub(r"\D", "", str(f.get("nro_proveedor") or "").split(".")[0])
+        if p and patente_valida(p) and prov:
+            duenos[p] = prov
         ok = False
         if p and patente_valida(p):
             nuevos.append(("unidad", p, motivo)); r["unidades"] += 1; ok = True
         if d:
             nuevos.append(("chofer", d, motivo)); r["choferes"] += 1; ok = True
         r["invalidas"] += not ok
+    r["duenos"] = len(duenos)
     if simular:
         with closing(db.con()) as c:
             r["desactivados"] = c.execute("SELECT COUNT(*) FROM bloqueos WHERE origen='lista' AND activo=1").fetchone()[0] if reemplazar else 0
@@ -764,6 +864,11 @@ def importar_bloqueados(filas, usuario, simular=True, reemplazar=True):
             r["desactivados"] = c.execute("UPDATE bloqueos SET activo=0 WHERE origen='lista' AND activo=1").rowcount
     for tipo, clave, motivo in nuevos:
         agregar_bloqueo(tipo, clave, motivo, usuario, origen="lista")
+    with closing(db.con()) as c, c:                # de quién es cada unidad (para el control de dueño), sin pisar el maestro
+        for p, prov in duenos.items():
+            c.execute("""INSERT INTO unidades (patente, nro_proveedor, bloqueado, actualizado) VALUES (?,?,0,?)
+                         ON CONFLICT(patente) DO UPDATE SET nro_proveedor=COALESCE(unidades.nro_proveedor, excluded.nro_proveedor)""",
+                      (p, prov, db.ahora_iso()))
     return r
 
 

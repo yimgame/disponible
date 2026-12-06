@@ -1,0 +1,417 @@
+"""Cronograma de carga (2026-12-06).
+
+Cada base (Panamericana, Loginter…) tiene su crono: una fila por CARGA con las columnas de la planilla de Panamericana
+(las de Loginter son casi las mismas y se unifican acá). Los analistas lo cargan pegando filas copiadas del Excel
+(con o sin la fila de títulos) o subiendo el archivo, ven todo el crono de la base y ASIGNAN cada carga a una unidad
+del disponible: eso descuenta la unidad (un «uso», como «Asignar» del panel) y completa TRANSPORTE, CHOFER, DNI,
+TRACTOR, SEMI y PL de la fila. Cada transporte ve en su link solo las cargas que tiene asignadas.
+Facturada = la fila «en azul» de la planilla.
+"""
+import json
+import re
+import unicodedata
+from contextlib import closing
+from datetime import date, datetime, timedelta
+
+from . import db, logica
+
+# Columnas del crono (orden = el de la planilla de Panamericana unificada). (campo, título, alias de los títulos)
+COLUMNAS = [
+    ("carga", "CARGA", ["carga", "cargas", "nrocarga", "ncarga"]),
+    ("zona", "ZONA", ["zona", "zo"]),
+    ("cliente", "CLIENTE", ["cliente", "clientes"]),
+    ("cl", "CL", ["cl", "cant clientes", "volu", "volumen", "c"]),
+    ("pl", "PL", ["pl", "p", "pallets", "pal"]),
+    ("bl", "BL", ["bl", "bultos", "bu"]),
+    ("kg", "Kg", ["kg", "kgs", "kilos", "peso"]),
+    ("m3", "M3", ["m3", "m", "mts3"]),
+    ("temp", "TEMP", ["temp", "tem", "temperatura"]),
+    ("fecha_t", "FECHAT", ["fechat", "fecha t", "fecha turno", "fecha entrega"]),
+    ("hora_t", "HORAT", ["horat", "hora t", "hora turno", "horario"]),
+    ("cod", "COD", ["cod", "codigo"]),
+    ("observacion", "OBSERVACION", ["observacion", "observaciones", "obs", "bservacion", "bserva"]),
+    ("fecha_p", "FECHAP", ["fechap", "fecha p", "fecha presentacion", "fecha carga"]),
+    ("hora_p", "HORAP", ["horap", "hora p", "hora presentacion", "hora"]),
+    ("pk", "PK", ["pk"]),
+    ("custodia", "Custodia", ["custodia", "custodi"]),
+    ("transporte", "TRANSPORTE", ["transporte", "transportista", "tte"]),
+    ("chofer", "CHOFER", ["chofer", "conductor"]),
+    ("dni", "DNI", ["dni", "documento"]),
+    ("tractor", "TRACTOR", ["tractor", "tracto", "chasis"]),
+    ("semi", "SEMI", ["semi", "acoplado"]),
+    ("pl_unidad", "PL", ["pl"]),                 # la segunda columna «PL» (pallets de la unidad)
+    ("custodia_nota", "Custodia", ["custodia"]),  # la segunda columna «Custodia» (nº / «Bajar JDE»…)
+]
+CAMPOS = [c for c, _, _ in COLUMNAS]
+ASIGNACION = ("transporte_id", "transporte", "chofer", "dni", "tractor", "semi", "pl_unidad")
+REFRI = re.compile(r"CAMARA|REFRI|FRIO|FRÍO", re.I)
+
+
+def norm(t):
+    t = unicodedata.normalize("NFD", str(t or "")).encode("ascii", "ignore").decode().lower()
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", t).split())
+
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS crono (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, base TEXT NOT NULL, carga TEXT NOT NULL,
+    zona TEXT, cliente TEXT, cl TEXT, pl TEXT, bl TEXT, kg TEXT, m3 TEXT, temp TEXT, fecha_t TEXT, hora_t TEXT, cod TEXT,
+    observacion TEXT, fecha_p TEXT, hora_p TEXT, pk TEXT, custodia TEXT, transporte_id INTEGER, transporte TEXT, chofer TEXT,
+    dni TEXT, tractor TEXT, semi TEXT, pl_unidad TEXT, custodia_nota TEXT,
+    fecha_p_iso TEXT, facturada INTEGER NOT NULL DEFAULT 0, uso_id INTEGER, asignado_por TEXT, asignado_en TEXT,
+    creado TEXT, creado_por TEXT, actualizado TEXT, actualizado_por TEXT,
+    UNIQUE (base, carga));
+CREATE INDEX IF NOT EXISTS crono_fecha ON crono(base, fecha_p_iso);
+CREATE INDEX IF NOT EXISTS crono_tte ON crono(transporte_id, fecha_p_iso);
+-- Cómo figura cada transporte en las planillas («ROCCA», «LOGITECK»…) → transporte del sistema.
+CREATE TABLE IF NOT EXISTS transporte_alias (
+    alias TEXT PRIMARY KEY, transporte_id INTEGER NOT NULL);
+"""
+
+
+def iniciar():
+    with closing(db.con()) as c, c:
+        c.executescript(ESQUEMA)
+
+
+# ------------------------------------------------------------------ pegar / importar
+def _fecha_iso(v):
+    """«7/12/2026», «2026-12-07», «07/12/26», número de Excel → AAAA-MM-DD (o "" si no se entiende)."""
+    s = str(v or "").strip()
+    if not s:
+        return ""
+    if re.fullmatch(r"\d{5}(\.\d+)?", s):                       # serial de Excel
+        return (date(1899, 12, 30) + timedelta(days=int(float(s)))).isoformat()
+    m = re.match(r"(\d{4})-(\d{1,2})-(\d{1,2})", s)
+    if m:
+        return f"{m[1]}-{int(m[2]):02d}-{int(m[3]):02d}"
+    m = re.match(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{2,4})", s)
+    if m:
+        a = int(m[3]) + (2000 if len(m[3]) == 2 else 0)
+        try:
+            return date(a, int(m[2]), int(m[1])).isoformat()
+        except ValueError:
+            return ""
+    return ""
+
+
+def _limpio(v):
+    s = " ".join(str(v if v is not None else "").replace(" ", " ").split())
+    if re.fullmatch(r"\d{4}-\d\d-\d\d 00:00:00", s):          # fecha que viene de Excel con hora 0
+        s = s[:10]
+    return s[:400]
+
+
+def leer_tabla(filas):
+    """filas: lista de listas (lo pegado, ya partido por tabs, o lo leído del Excel en el navegador).
+    Si hay una fila de títulos (con «CARGA»), se mapea por título; si no, por posición (orden de COLUMNAS)."""
+    filas = [[_limpio(x) for x in f] for f in filas if any(str(x or "").strip() for x in f)]
+    if not filas:
+        return [], "vacío"
+    i_tit = next((i for i, f in enumerate(filas[:5]) if any(norm(x) in ("carga", "cargas") for x in f)), None)
+    if i_tit is None:
+        idx = {c: i for i, c in enumerate(CAMPOS)}
+        datos, modo = filas, "por posición (sin fila de títulos)"
+    else:
+        tit = [norm(x) for x in filas[i_tit]]
+        idx, usados = {}, set()
+        for campo, _, alias in COLUMNAS:
+            for i, t in enumerate(tit):
+                if i in usados:
+                    continue
+                if t in alias or (alias and any(t.startswith(a) for a in alias if len(a) >= 4)):
+                    idx[campo] = i
+                    usados.add(i)
+                    break
+        datos, modo = filas[i_tit + 1:], "por títulos: " + ", ".join(f"{t} ← «{filas[i_tit][i]}»" for (c, t, _), i in
+                                                                        ((x, idx[x[0]]) for x in COLUMNAS if x[0] in idx))
+    salida = []
+    for f in datos:
+        fila = {c: (f[i] if i < len(f) else "") for c, i in idx.items()}
+        carga = re.sub(r"\s+", "", fila.get("carga") or "")
+        if not carga or norm(carga) in ("carga", "cargas") or not re.search(r"\d", carga):
+            continue
+        fila["carga"] = carga[:40]
+        salida.append(fila)
+    return salida, modo
+
+
+def vincular_transporte(texto, c=None):
+    """«ROCCA» → id del transporte (por alias guardado, nombre igual o que empiece igual)."""
+    n = norm(texto)
+    if not n or n in ("-", "--"):
+        return None
+    cerrar = c is None
+    c = c or db.con()
+    try:
+        r = c.execute("SELECT transporte_id FROM transporte_alias WHERE alias=?", (n,)).fetchone()
+        if r:
+            return r[0]
+        tts = [(t["id"], norm(t["nombre"])) for t in c.execute("SELECT id, nombre FROM transportes")]
+        for tid, tn in tts:
+            if tn == n:
+                return tid
+        cand = [tid for tid, tn in tts if tn.startswith(n + " ") or n.startswith(tn + " ") or tn.split(" ")[0] == n]
+        return cand[0] if len(cand) == 1 else None
+    finally:
+        if cerrar:
+            c.close()
+
+
+def guardar_alias(texto, transporte_id):
+    n = norm(texto)
+    if not n:
+        raise logica.Error("Falta el nombre como figura en la planilla.")
+    with closing(db.con()) as c, c:
+        c.execute("INSERT OR REPLACE INTO transporte_alias (alias, transporte_id) VALUES (?, ?)", (n, transporte_id))
+        t = c.execute("SELECT nombre FROM transportes WHERE id=?", (transporte_id,)).fetchone()
+        n_filas = c.execute("""UPDATE crono SET transporte_id=?, actualizado=? WHERE transporte_id IS NULL
+                               AND lower(trim(transporte))=lower(trim(?))""", (transporte_id, db.ahora_iso(), texto)).rowcount
+    return {"transporte": t["nombre"] if t else "", "filas": n_filas}
+
+
+def importar(base, filas, usuario, simular=True):
+    """Alta/actualización por (base, CARGA). Lo que viene vacío no borra lo que ya había (así se puede pegar
+    solo una parte de las columnas). Devuelve el resumen y una vista previa."""
+    base = logica._txt(base, 80)
+    if not base:
+        raise logica.Error("Elegí la base.")
+    datos, modo = leer_tabla(filas)
+    if not datos:
+        raise logica.Error("No encontré cargas en lo pegado (la columna CARGA tiene que tener el número).")
+    r = {"leidas": len(datos), "nuevas": 0, "actualizadas": 0, "sin_cambios": 0, "sin_vincular": [], "modo": modo,
+         "repetidas": 0}
+    ahora = db.ahora_iso()
+    vistos = set()
+    with closing(db.con()) as c, c:
+        if not simular:
+            logica.guardar_base(base, solo_si_no_existe=True)
+        for f in datos:
+            if f["carga"] in vistos:
+                r["repetidas"] += 1
+                continue
+            vistos.add(f["carga"])
+            if f.get("transporte"):
+                tid = vincular_transporte(f["transporte"], c)
+                if tid:
+                    f["transporte_id"] = tid
+                elif f["transporte"] not in r["sin_vincular"] and norm(f["transporte"]) not in ("", "-"):
+                    r["sin_vincular"].append(f["transporte"])
+            if f.get("fecha_p"):
+                f["fecha_p_iso"] = _fecha_iso(f["fecha_p"]) or None
+            ant = c.execute("SELECT * FROM crono WHERE base=? AND carga=?", (base, f["carga"])).fetchone()
+            if ant:
+                cambios = {k: v for k, v in f.items() if v not in ("", None) and str(ant[k] or "") != str(v)}
+                if ant["uso_id"]:                       # asignada en el sistema: la asignación manda
+                    cambios = {k: v for k, v in cambios.items() if k not in ASIGNACION}
+                if not cambios:
+                    r["sin_cambios"] += 1
+                    continue
+                r["actualizadas"] += 1
+                if not simular:
+                    cambios.update(actualizado=ahora, actualizado_por=usuario)
+                    c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), ant["id"]])
+            else:
+                r["nuevas"] += 1
+                if not simular:
+                    fila = {k: v for k, v in f.items() if v not in ("", None)}
+                    fila.update(base=base, creado=ahora, creado_por=usuario, actualizado=ahora, actualizado_por=usuario)
+                    c.execute(f"INSERT INTO crono ({', '.join(fila)}) VALUES ({', '.join('?' * len(fila))})", list(fila.values()))
+    r["vista"] = datos[:8]
+    return r
+
+
+# ------------------------------------------------------------------ consultas
+def _rango(desde, hasta):
+    hoy = db.hoy()
+    d0 = desde or hoy
+    d1 = hasta or (date.fromisoformat(d0) + timedelta(days=2)).isoformat()
+    return (d0, d1) if d0 <= d1 else (d1, d0)
+
+
+def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", texto="", sin_fecha=True):
+    d0, d1 = _rango(desde, hasta)
+    q, a = "SELECT * FROM crono WHERE 1=1", []
+    if base:
+        q += " AND base=? COLLATE NOCASE"; a.append(base)
+    if transporte_id:
+        q += " AND transporte_id=?"; a.append(transporte_id)
+    q += " AND ((fecha_p_iso BETWEEN ? AND ?)" + (" OR fecha_p_iso IS NULL)" if sin_fecha else ")")
+    a += [d0, d1]
+    if estado == "sin_asignar":
+        q += " AND (transporte IS NULL OR transporte='' OR transporte IN ('-','--')) AND facturada=0"
+    elif estado == "asignadas":
+        q += " AND transporte IS NOT NULL AND transporte NOT IN ('','-','--') AND facturada=0"
+    elif estado == "facturadas":
+        q += " AND facturada=1"
+    q += " ORDER BY fecha_p_iso IS NULL, fecha_p_iso, hora_p, carga"
+    with closing(db.con()) as c:
+        filas = [dict(r) for r in c.execute(q, a)]
+    if texto:
+        t = norm(texto)
+        filas = [f for f in filas if t in norm(" ".join(str(f.get(k) or "") for k in CAMPOS))]
+    return {"desde": d0, "hasta": d1, "filas": filas,
+            "resumen": {"cargas": len(filas), "facturadas": sum(f["facturada"] for f in filas),
+                        "asignadas": sum(1 for f in filas if not f["facturada"] and (f["transporte"] or "").strip() not in ("", "-", "--")),
+                        "sin_asignar": sum(1 for f in filas if not f["facturada"] and (f["transporte"] or "").strip() in ("", "-", "--")),
+                        "sin_vincular": sorted({f["transporte"] for f in filas if f["transporte"] and not f["transporte_id"]
+                                                and f["transporte"].strip() not in ("-", "--")})}}
+
+
+def del_transporte(transporte_id, dias_atras=3, dias_adelante=10):
+    """Lo que ve el transporte en su link: solo sus cargas (de unos días atrás en adelante)."""
+    hoy = date.fromisoformat(db.hoy())
+    return listar(None, (hoy - timedelta(days=dias_atras)).isoformat(), (hoy + timedelta(days=dias_adelante)).isoformat(),
+                  transporte_id=transporte_id, sin_fecha=False)["filas"]
+
+
+def obtener(cid):
+    with closing(db.con()) as c:
+        r = c.execute("SELECT * FROM crono WHERE id=?", (cid,)).fetchone()
+    if not r:
+        raise logica.Error("No existe esa carga.")
+    return dict(r)
+
+
+# ------------------------------------------------------------------ asignar una unidad del disponible
+def es_refri(fila):
+    return bool(REFRI.search(fila.get("temp") or "")) and not re.search(r"NO\s*CAMA", fila.get("temp") or "", re.I)
+
+
+def candidatas(cid, fecha=None):
+    """Unidades del disponible del día para esa carga, con lo que no coincide (temperatura, pallets, bloqueo)."""
+    f = obtener(cid)
+    refri = es_refri(f)
+    try:
+        pl = int(float(str(f.get("pl") or "0").replace(",", ".")))
+    except ValueError:
+        pl = 0
+    salida = []
+    for u in logica.estado_dia(fecha)["filas"]:
+        if u["estado"] != "disponible":
+            continue
+        avisos = []
+        if refri and u["tipo"] != "refri":
+            avisos.append("la carga es en cámara y la unidad es seca")
+        if not refri and u["tipo"] == "refri" and f.get("temp"):
+            avisos.append("unidad refrigerada para una carga seca")
+        if pl and (u["pallets"] or 0) < pl:
+            avisos.append(f"lleva {u['pallets']} pallets y la carga tiene {pl}")
+        if u["bloqueado"]:
+            avisos.append("bloqueada: " + (u["bloqueo_motivo"] or ""))
+        salida.append({**{k: u[k] for k in ("patente", "patente2", "patente3", "transporte_id", "transporte", "tipo", "pallets",
+                                            "eta", "chofer_dni", "chofer_nombre", "configuracion", "bloqueado")},
+                       "avisos": avisos, "ok": not avisos})
+    salida.sort(key=lambda u: (not u["ok"], u["transporte"] or "", u["eta"] or "9"))
+    return {"carga": f, "refri": refri, "pl": pl, "unidades": salida}
+
+
+def asignar(cid, patente, usuario, fecha=None):
+    f = obtener(cid)
+    if f["facturada"]:
+        raise logica.Error("Esa carga ya está facturada.")
+    if f["uso_id"]:
+        raise logica.Error("Esa carga ya tiene una unidad asignada: quitala primero.")
+    uso = logica.usar(patente, {"destino": f["base"], "viaje": f["carga"], "planta": f["base"],
+                                "detalle": (f.get("cliente") or "")[:300], "_crono": True}, usuario, fecha)
+    u = next((x for x in logica.estado_dia(uso["fecha"])["filas"] if x["patente"] == uso["patente"]), {})
+    remolques = " / ".join(x for x in (u.get("patente2"), u.get("patente3")) if x)
+    cambios = {"transporte_id": uso["transporte_id"], "transporte": uso["transporte"], "chofer": u.get("chofer_nombre") or "",
+               "dni": u.get("chofer_dni") or "", "tractor": uso["patente"], "semi": remolques,
+               "pl_unidad": str(uso["pallets"] or ""), "uso_id": uso["id"], "asignado_por": usuario,
+               "asignado_en": db.ahora_iso(), "actualizado": db.ahora_iso(), "actualizado_por": usuario}
+    with closing(db.con()) as c, c:
+        c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), cid])
+    return obtener(cid)
+
+
+def quitar(cid, usuario):
+    f = obtener(cid)
+    if f["facturada"]:
+        raise logica.Error("Esa carga ya está facturada.")
+    if f["uso_id"]:
+        try:
+            logica.anular_uso(f["uso_id"], usuario)        # la unidad vuelve al disponible
+        except logica.Error:
+            pass
+    vacio = {k: None for k in ASIGNACION} | {"uso_id": None, "asignado_por": None, "asignado_en": None,
+                                              "actualizado": db.ahora_iso(), "actualizado_por": usuario}
+    with closing(db.con()) as c, c:
+        c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in vacio)} WHERE id=?", [*vacio.values(), cid])
+    return obtener(cid)
+
+
+def desde_uso(uso):
+    """«Asignar» del panel con la base y el nº de carga de una fila del crono → completa esa fila."""
+    if not uso.get("viaje") or not uso.get("destino"):
+        return
+    with closing(db.con()) as c, c:
+        f = c.execute("SELECT id, uso_id FROM crono WHERE base=? COLLATE NOCASE AND carga=?",
+                      (uso["destino"], re.sub(r"\s+", "", uso["viaje"]))).fetchone()
+    if not f or f["uso_id"]:
+        return
+    u = next((x for x in logica.estado_dia(uso["fecha"])["filas"] if x["patente"] == uso["patente"]), {})
+    cambios = {"transporte_id": uso["transporte_id"], "transporte": uso["transporte"], "chofer": u.get("chofer_nombre") or "",
+               "dni": u.get("chofer_dni") or "", "tractor": uso["patente"],
+               "semi": " / ".join(x for x in (u.get("patente2"), u.get("patente3")) if x), "pl_unidad": str(uso["pallets"] or ""),
+               "uso_id": uso["id"], "asignado_por": uso.get("usuario"), "asignado_en": db.ahora_iso(), "actualizado": db.ahora_iso()}
+    with closing(db.con()) as c, c:
+        c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), f["id"]])
+
+
+def al_anular_uso(uso_id):
+    """Si anulan el uso desde el panel, la fila del crono queda sin asignar."""
+    vacio = {k: None for k in ASIGNACION} | {"uso_id": None, "asignado_por": None, "asignado_en": None, "actualizado": db.ahora_iso()}
+    with closing(db.con()) as c, c:
+        c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in vacio)} WHERE uso_id=? AND facturada=0",
+                  [*vacio.values(), uso_id])
+
+
+def marcar(ids, facturada, usuario):
+    ids = [int(i) for i in ids][:2000]
+    with closing(db.con()) as c, c:
+        n = c.executemany("UPDATE crono SET facturada=?, actualizado=?, actualizado_por=? WHERE id=?",
+                          [(1 if facturada else 0, db.ahora_iso(), usuario, i) for i in ids]).rowcount
+    return n
+
+
+def editar(cid, datos, usuario):
+    f = obtener(cid)
+    cambios = {k: logica._txt(v, 400) for k, v in (datos or {}).items() if k in CAMPOS and k != "carga" and k not in ASIGNACION[2:]}
+    if "transporte" in cambios and not f["uso_id"]:
+        cambios["transporte_id"] = vincular_transporte(cambios["transporte"])
+    elif "transporte" in cambios:
+        cambios.pop("transporte")
+    if "fecha_p" in cambios:
+        cambios["fecha_p_iso"] = _fecha_iso(cambios["fecha_p"]) or None
+    if not f["uso_id"]:                                    # sin asignación del sistema se pueden corregir a mano
+        cambios.update({k: logica._txt(v, 120) for k, v in (datos or {}).items() if k in ("chofer", "dni", "tractor", "semi", "pl_unidad")})
+    if not cambios:
+        return f
+    cambios.update(actualizado=db.ahora_iso(), actualizado_por=usuario)
+    with closing(db.con()) as c, c:
+        c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), cid])
+    return obtener(cid)
+
+
+def borrar(ids, usuario):
+    salida = 0
+    for i in [int(x) for x in ids][:2000]:
+        f = obtener(i)
+        if f["uso_id"] and not f["facturada"]:
+            try:
+                logica.anular_uso(f["uso_id"], usuario)
+            except logica.Error:
+                pass
+        with closing(db.con()) as c, c:
+            salida += c.execute("DELETE FROM crono WHERE id=?", (i,)).rowcount
+    return salida
+
+
+def tsv(filas, columnas=None):
+    """Para copiar y pegar en un mail o en el Excel (con títulos)."""
+    cols = columnas or [(c, t) for c, t, _ in COLUMNAS]
+    lineas = ["\t".join(t for _, t in cols)]
+    for f in filas:
+        lineas.append("\t".join(str(f.get(c) or "").replace("\t", " ") for c, _ in cols))
+    return "\n".join(lineas)

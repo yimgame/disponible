@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, db, gcg_api, logica, respaldo, secretos, webhooks
+from . import auth, crono, db, gcg_api, logica, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -35,6 +35,7 @@ plantillas.env.globals["P"] = PREFIJO
 def _inicio():
     auth.DB = db.DB
     db.iniciar()
+    crono.iniciar()
     secretos.iniciar()
     auth.iniciar()
     respaldo.iniciar()
@@ -432,6 +433,84 @@ def analisis_csv(req: Request, desde: str = "", hasta: str = "", transporte: str
 
 
 # ------------------------------------------------------------------ consulta (unidad / chofer) y bloqueos
+# ------------------------------------------------------------------ cronograma de carga
+@app.get(PREFIJO + "/crono", response_class=HTMLResponse)
+def crono_pagina(req: Request):
+    u = _requiere(req)
+    return plantillas.TemplateResponse(req, "crono.html", {
+        "u": u, "gestion": "gestion" in u["puede"], "bases": [b for b in logica.bases(solo_activas=True)],
+        "transportes": logica.transportes(solo_activos=True), "hoy": db.hoy(),
+        "columnas": [{"campo": c, "titulo": t} for c, t, _ in crono.COLUMNAS]})
+
+
+@app.get(PREFIJO + "/api/crono")
+def api_crono(req: Request, base: str = "", desde: str = "", hasta: str = "", estado: str = "", texto: str = "",
+              transporte_id: str = ""):
+    _requiere(req)
+    try:
+        return crono.listar(base or None, _fecha(desde) if desde else None, _fecha(hasta) if hasta else None,
+                            _int(transporte_id) or None, estado, texto)
+    except (logica.Error, ValueError) as e:
+        return _err(e)
+
+
+@app.post(PREFIJO + "/api/crono/importar")
+async def api_crono_importar(req: Request):
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    filas = b.get("filas")
+    if isinstance(b.get("texto"), str):           # lo pegado tal cual: filas por renglón, columnas por tab
+        filas = [l.split("\t") for l in b["texto"].replace("\r\n", "\n").replace("\r", "\n").split("\n")]
+    try:
+        return {"ok": True, **crono.importar(b.get("base"), filas or [], u["usuario"], b.get("simular", True) is not False)}
+    except logica.Error as e:
+        return _err(e)
+
+
+@app.get(PREFIJO + "/api/crono/{cid}/candidatas")
+def api_crono_candidatas(req: Request, cid: int):
+    _requiere(req, "gestion")
+    try:
+        return {"ok": True, **crono.candidatas(cid)}
+    except logica.Error as e:
+        return _err(e)
+
+
+@app.post(PREFIJO + "/api/crono/{cid}/{accion}")
+async def api_crono_accion(req: Request, cid: int, accion: str):
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json() if (await req.body()) else {}
+    try:
+        if accion == "asignar":
+            return {"ok": True, "fila": crono.asignar(cid, b.get("patente"), u["usuario"])}
+        if accion == "quitar":
+            return {"ok": True, "fila": crono.quitar(cid, u["usuario"])}
+        if accion == "editar":
+            return {"ok": True, "fila": crono.editar(cid, b.get("campos") or {}, u["usuario"])}
+    except logica.Error as e:
+        return _err(e)
+    raise HTTPException(404)
+
+
+@app.post(PREFIJO + "/api/crono-lote/{accion}")
+async def api_crono_lote(req: Request, accion: str):
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    try:
+        if accion in ("facturada", "no_facturada"):
+            return {"ok": True, "n": crono.marcar(b.get("ids") or [], accion == "facturada", u["usuario"])}
+        if accion == "borrar":
+            return {"ok": True, "n": crono.borrar(b.get("ids") or [], u["usuario"])}
+        if accion == "alias":
+            return {"ok": True, **crono.guardar_alias(b.get("texto"), _int(b.get("transporte_id")))}
+    except (logica.Error, ValueError) as e:
+        return _err(e)
+    raise HTTPException(404)
+
+
 @app.get(PREFIJO + "/consulta", response_class=HTMLResponse)
 def consulta(req: Request, q: str = "", msg: str = ""):
     u = _requiere(req)
@@ -556,6 +635,8 @@ async def importar(req: Request, tipo: str):
         r = logica.importar_gcg(filas, simular)
     elif tipo == "bloqueados":
         r = logica.importar_bloqueados(filas, u["usuario"], simular, b.get("reemplazar", True) is not False)
+    elif tipo == "proveedores":
+        r = logica.importar_proveedores(filas, simular)
     else:
         raise HTTPException(404)
     return {"ok": True, "simulado": simular, **r}
@@ -615,12 +696,20 @@ def publico_mio(token: str):
 
 @app.get(PREFIJO + "/publico/t/{token}/alertas")
 def publico_alertas(token: str, patente: str = "", patente2: str = "", patente3: str = "", dni: str = ""):
-    _transporte_token(token)
+    t = _transporte_token(token)
     pats = [logica.norm_patente(x) for x in (patente, patente2, patente3) if logica.patente_valida(logica.norm_patente(x))]
     u = logica.info_unidad(pats[-1])["unidad"] if pats else None
-    return {"alertas": logica.alertas(pats, dni) if pats or dni else [],
+    return {"alertas": logica.alertas(pats, dni, transporte=t) if pats or dni else [],
             "unidad": {k: u[k] for k in ("tipo", "pallets", "tipo_equipo")} if u else None,
             "clases": {p: logica.clase_equipo(p) for p in pats}}
+
+
+@app.get(PREFIJO + "/publico/t/{token}/crono")
+def publico_crono(token: str):
+    """Pestaña «Crono» del transporte: solo sus cargas (unos días atrás y los próximos)."""
+    t = _transporte_token(token)
+    return {"ok": True, "transporte": t["nombre"], "filas": crono.del_transporte(t["id"]),
+            "columnas": [{"campo": c, "titulo": tt} for c, tt, _ in crono.COLUMNAS]}
 
 
 @app.post(PREFIJO + "/publico/t/{token}/gcg/{mid}")

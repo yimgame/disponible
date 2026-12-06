@@ -41,7 +41,7 @@ if (bv) bv.onclick = async () => {
   <h3>Maestro de unidades</h3>
   {% if res.unidad %}{% set x = res.unidad %}
   <div class="tabla"><table>
-    <tr><th>Transportista</th><td>{{ x.transportista or '—' }} {% if x.nro_proveedor %}<span class="suave">(prov. {{ x.nro_proveedor }})</span>{% endif %}</td></tr>
+    <tr><th>Transportista</th><td>{{ x.transportista or (res.proveedor.razon_social if res.proveedor else '') or '—' }}{% if res.proveedor and res.proveedor.cuit %} <span class="suave">· CUIT {{ res.proveedor.cuit }}</span>{% endif %} {% if x.nro_proveedor %}<span class="suave">(prov. {{ x.nro_proveedor }})</span>{% endif %}</td></tr>
     <tr><th>Tipo</th><td class="{{ x.tipo }}">{{ 'Refrigerado' if x.tipo == 'refri' else 'Seco' }} <span class="suave">{{ x.tipo_equipo or '' }}</span></td></tr>
     <tr><th>Capacidad</th><td>{{ x.pallets or '—' }} pallets{% if x.kg_cap %} · {{ x.kg_cap|int }} kg{% endif %}{% if x.ejes %} · {{ x.ejes }} ejes{% endif %}</td></tr>
     <tr><th>Bloqueado</th><td>{% if x.bloqueado %}<span class="chip bad">Sí</span>{% else %}<span class="chip ok">No</span>{% endif %}</td></tr>

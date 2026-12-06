@@ -10,6 +10,7 @@ Las respuestas se guardan en la tabla gcg_vivo y se reusan durante «cache_horas
 """
 import json
 import os
+import re
 import time
 from contextlib import closing
 from datetime import date, datetime, timedelta
@@ -157,4 +158,6 @@ def evaluar(data, tipo="chofer"):
               or data.get("dominio") or data.get("descripcion"))
     return {"semaforo": {**sem, "fuente": "GCG en vivo"}, "criticos": criticos, "proximos": proximos, "documentos": docs,
             "pendientes": pendientes,
-            "nombre": nombre, "pais": iso, "habilitado": habilitado, "baja": baja, "quien": quien}
+            "nombre": nombre, "pais": iso, "habilitado": habilitado, "baja": baja, "quien": quien,
+            "contratista": {"cuit": re.sub(r"\D", "", str((data.get("contratista") or {}).get("cuit") or "")),
+                            "nombre": str((data.get("contratista") or {}).get("nombre") or "").strip()}}

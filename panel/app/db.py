@@ -48,6 +48,12 @@ CREATE TABLE IF NOT EXISTS usos (
     planta TEXT, detalle TEXT, usuario TEXT, anulado INTEGER NOT NULL DEFAULT 0, anulado_por TEXT, anulado_en TEXT);
 CREATE INDEX IF NOT EXISTS usos_fecha ON usos(fecha);
 
+-- Maestro de proveedores (transportes): nº de proveedor, razón social y CUIT (para saber de quién es cada unidad).
+CREATE TABLE IF NOT EXISTS proveedores (
+    nro TEXT PRIMARY KEY, razon_social TEXT, cuit TEXT, estado TEXT, tipo_servicio TEXT, mail TEXT, telefono TEXT,
+    provincia TEXT, actualizado TEXT);
+CREATE INDEX IF NOT EXISTS proveedores_cuit ON proveedores(cuit);
+
 -- Bases / destinos a los que se asignan las unidades (lista que se administra en el panel).
 CREATE TABLE IF NOT EXISTS bases (
     id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL UNIQUE COLLATE NOCASE, tipo TEXT,
@@ -55,7 +61,8 @@ CREATE TABLE IF NOT EXISTS bases (
 """
 
 # Columnas agregadas después de la primera versión (la base se migra sola).
-COLUMNAS_NUEVAS = {"movimientos": ["avisos TEXT", "chofer_semaforo TEXT", "unidad_semaforo TEXT", "gcg_detalle TEXT", "gcg_consultado TEXT",
+COLUMNAS_NUEVAS = {"transportes": ["cuit TEXT"],
+                   "movimientos": ["avisos TEXT", "chofer_semaforo TEXT", "unidad_semaforo TEXT", "gcg_detalle TEXT", "gcg_consultado TEXT",
                                    "patente2 TEXT", "patente3 TEXT", "configuracion TEXT"],
                    "gcg": ["pais TEXT", "situacion TEXT"],
                    "documentos_criticos": ["aplica_a TEXT NOT NULL DEFAULT 'chofer'"]}

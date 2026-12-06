@@ -1,0 +1,303 @@
+{% extends "base.html" %}
+{% block titulo %}Crono de carga{% endblock %}
+{% block contenido %}
+  <header class="cabecera-panel">
+    <div><h1>📋 Cronograma de carga</h1>
+    <p class="sub">Todo el crono de la base. Al <b>asignar</b> una carga a una unidad del disponible se completan transporte, chofer, DNI,
+      tractor, semi y PL, y el transporte la ve en su link (pestaña «Crono»). <span id="estado"></span></p></div>
+  </header>
+
+  <section class="card">
+    <div class="filtros">
+      <label for="f-base">Base <select id="f-base">{% for b in bases %}<option>{{ b.nombre }}</option>{% endfor %}</select></label>
+      <label for="desde">Fecha de carga desde <input type="date" id="desde"></label>
+      <label for="hasta">hasta <input type="date" id="hasta"></label>
+      <div class="rap"><button type="button" data-r="hoy">Hoy</button><button type="button" data-r="man">Mañana</button>
+        <button type="button" data-r="3">3 días</button><button type="button" data-r="7">7 días</button></div>
+      <label for="f-estado">Estado <select id="f-estado"><option value="">Todas</option><option value="sin_asignar">Sin asignar</option>
+        <option value="asignadas">Asignadas</option><option value="facturadas">Facturadas</option></select></label>
+      <label for="f-tte">Transporte <select id="f-tte"><option value="">Todos</option>{% for t in transportes %}<option value="{{ t.id }}">{{ t.nombre }}</option>{% endfor %}</select></label>
+      <label for="f-txt">Buscar <input id="f-txt" type="search" placeholder="carga, cliente, patente…" size="16"></label>
+      <button type="button" class="pri" id="btn-ver">Ver</button>
+    </div>
+  </section>
+
+  <section class="kpis" aria-label="Totales">
+    <div class="kpi"><b id="k-c">–</b><span>cargas</span></div>
+    <div class="kpi b"><b id="k-s">–</b><span>sin asignar</span></div>
+    <div class="kpi s"><b id="k-a">–</b><span>asignadas</span></div>
+    <div class="kpi r"><b id="k-f">–</b><span>facturadas</span></div>
+  </section>
+  <div id="sin-vincular" class="aviso" hidden></div>
+
+  {% if gestion %}
+  <details class="card" id="cargar">
+    <summary><b>📥 Cargar o actualizar el crono</b> <span class="suave">— pegá filas copiadas del Excel o subí el archivo</span></summary>
+    <p class="suave">Copiá las filas en el Excel (con la fila de títulos o sin ella) y pegalas acá. Se reconocen las columnas de Panamericana y de Loginter
+      (CARGA, ZONA, CLIENTE, CL, PL, BL, Kg, M3, TEMP, FECHAT, HORAT, COD, OBSERVACION, FECHAP, HORAP, PK, Custodia, TRANSPORTE, CHOFER, DNI, TRACTOR, SEMI, PL, Custodia).
+      Cada carga se identifica por su <b>número de CARGA</b>: si ya estaba se actualiza (lo vacío no borra nada) y si no, se agrega.</p>
+    <div class="filtros"><label>Base <select id="c-base">{% for b in bases %}<option>{{ b.nombre }}</option>{% endfor %}</select></label>
+      <label>o archivo (.xlsx) <input type="file" id="c-archivo" accept=".xlsx,.xls,.csv"></label></div>
+    <textarea id="c-texto" rows="6" placeholder="Pegá acá (Ctrl+V) las filas del crono…" style="width:100%;font:12px var(--mono)"></textarea>
+    <div class="filtros"><button type="button" id="c-revisar">🔍 Revisar</button><button type="button" class="pri" id="c-importar" disabled>⬆ Cargar al crono</button>
+      <span class="suave" id="c-estado"></span></div>
+    <div id="c-res"></div>
+  </details>
+  {% endif %}
+
+  <section class="card">
+    <div class="filtros" id="lote" {% if not gestion %}hidden{% endif %}>
+      <span class="suave"><b id="n-sel">0</b> seleccionadas:</span>
+      <button type="button" data-lote="facturada">🟦 Marcar facturadas</button>
+      <button type="button" data-lote="no_facturada">Quitar facturada</button>
+      <button type="button" id="b-copiar">📋 Copiar (para mail / Excel)</button>
+      <button type="button" class="mal" data-lote="borrar">🗑 Borrar</button>
+    </div>
+    <div class="tabla crono-tabla"><table id="t-crono">
+      <thead><tr><th><input type="checkbox" id="sel-todo" title="Seleccionar todas"></th><th></th>
+        {% for c in columnas %}<th>{{ c.titulo }}</th>{% endfor %}</tr></thead>
+      <tbody><tr><td colspan="30" class="vacio">Cargando…</td></tr></tbody>
+    </table></div>
+    <p class="suave">🟦 Fila azul = facturada. Tocá ✏ para corregir una carga. Si la carga no tiene unidad asignada desde el sistema, transporte/chofer/patentes también se pueden escribir a mano.</p>
+  </section>
+
+<dialog id="d-asignar">
+  <form method="dialog">
+    <h2 style="margin-top:0">🚛 Asignar la carga <span id="a-carga"></span></h2>
+    <p class="suave" id="a-info"></p>
+    <input id="a-buscar" type="search" placeholder="buscar transporte, patente o chofer…" style="width:100%;margin-bottom:.5rem">
+    <div class="tabla" style="max-height:55vh;overflow:auto"><table><thead><tr><th>Transporte</th><th>Equipo</th><th>Tipo</th><th class="n">Pallets</th><th>ETA</th><th>Chofer</th><th></th></tr></thead>
+      <tbody id="a-lista"></tbody></table></div>
+    <p class="suave">Son las unidades del <b>disponible de hoy</b>. Al asignar se descuentan (igual que «Asignar» del panel).</p>
+    <div class="acc"><button value="cancelar">Cerrar</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-editar" style="width:min(48rem,calc(100vw - 32px))">
+  <form method="dialog" id="e-form">
+    <h2 style="margin-top:0">✏ Carga <span id="e-carga"></span></h2>
+    <div class="fila-form" id="e-campos" style="flex-wrap:wrap"></div>
+    <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="e-guardar" value="guardar">Guardar</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-alias">
+  <form method="dialog">
+    <h2 style="margin-top:0">Vincular transporte</h2>
+    <p>En la planilla figura como <b id="al-texto"></b>. ¿Qué transporte es? Queda guardado para las próximas veces.</p>
+    <select id="al-tte" style="width:100%">{% for t in transportes %}<option value="{{ t.id }}">{{ t.nombre }}</option>{% endfor %}</select>
+    <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="al-ok" value="ok">Vincular</button></div>
+  </form>
+</dialog>
+
+<style>
+.crono-tabla { max-height: 70vh; overflow: auto; }
+.crono-tabla table { font-size: .82rem; }
+.crono-tabla th { position: sticky; top: 0; background: var(--card); z-index: 1; white-space: nowrap; }
+.crono-tabla td { white-space: nowrap; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; }
+.crono-tabla td.cli { white-space: normal; min-width: 16rem; }
+tr.facturada td { background: color-mix(in srgb, var(--refri) 16%, var(--card)); }
+tr.sin-asignar td.tte { color: var(--bad); font-weight: 700; }
+td.tte .chip { font-size: .72rem; }
+.acc-fila { display: flex; gap: .25rem; } .acc-fila button { padding: .15rem .45rem; font-size: .78rem; }
+#a-lista tr.aviso-fila td { opacity: .7; } #a-lista small { color: var(--bad); display: block; }
+#e-campos label { flex: 1 1 11rem; }
+.vista-previa { font-size: .78rem; }
+</style>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>
+const P = "{{ P }}", GESTION = {{ 'true' if gestion else 'false' }}, HOY = "{{ hoy }}";
+const COLUMNAS = {{ columnas|tojson }};
+</script>
+{% raw %}
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const sumar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
+const guardar = (k, v) => { try { localStorage.setItem("crono-" + k, v); } catch (e) {} };
+const leer = (k) => { try { return localStorage.getItem("crono-" + k); } catch (e) { return null; } };
+let FILAS = [], SEL = new Set(), ACTUAL = null;
+
+async function api(url, cuerpo) {
+  const r = await fetch(P + url, cuerpo === undefined ? { credentials: "same-origin" } :
+    { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok || d.ok === false) throw new Error(d.error || d.detail || ("error " + r.status));
+  return d;
+}
+function estado(t, mal) { $("estado").textContent = t; $("estado").style.color = mal ? "var(--bad)" : ""; }
+
+// ------------------------------------------------------------------ filtros
+const b0 = leer("base"); if (b0 && [...$("f-base").options].some((o) => o.value === b0)) $("f-base").value = b0;
+$("desde").value = HOY; $("hasta").value = sumar(HOY, 2);
+document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => {
+  const r = b.dataset.r;
+  if (r === "hoy") { $("desde").value = HOY; $("hasta").value = HOY; }
+  else if (r === "man") { $("desde").value = $("hasta").value = sumar(HOY, 1); }
+  else { $("desde").value = HOY; $("hasta").value = sumar(HOY, Number(r) - 1); }
+  ver();
+});
+["f-base", "f-estado", "f-tte"].forEach((id) => $(id).onchange = () => { if (id === "f-base") guardar("base", $("f-base").value); ver(); });
+$("f-txt").onkeydown = (e) => { if (e.key === "Enter") ver(); };
+$("btn-ver").onclick = ver;
+
+async function ver() {
+  estado("cargando…");
+  try {
+    const q = new URLSearchParams({ base: $("f-base").value, desde: $("desde").value, hasta: $("hasta").value,
+                                    estado: $("f-estado").value, texto: $("f-txt").value, transporte_id: $("f-tte").value });
+    const d = await api("/api/crono?" + q);
+    FILAS = d.filas; SEL.clear();
+    $("k-c").textContent = d.resumen.cargas; $("k-s").textContent = d.resumen.sin_asignar;
+    $("k-a").textContent = d.resumen.asignadas; $("k-f").textContent = d.resumen.facturadas;
+    const sv = d.resumen.sin_vincular;
+    $("sin-vincular").hidden = !sv.length || !GESTION;
+    $("sin-vincular").innerHTML = "⚠ Transportes de la planilla que no reconozco (no van a ver sus cargas en el link): " +
+      sv.map((t) => `<button type="button" class="chico" data-alias="${esc(t)}">${esc(t)} → vincular</button>`).join(" ");
+    pintar();
+    estado(`actualizado ${new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })}`);
+  } catch (e) { estado("✖ " + e.message, true); }
+}
+function vacia(t) { return !t || ["-", "--"].includes(String(t).trim()); }
+function pintar() {
+  const cuerpo = $("t-crono").tBodies[0];
+  if (!FILAS.length) { cuerpo.innerHTML = '<tr><td colspan="30" class="vacio">No hay cargas en ese rango. Pegá el crono en «Cargar o actualizar el crono».</td></tr>'; return; }
+  cuerpo.innerHTML = FILAS.map((f) => {
+    const acc = GESTION ? (f.facturada ? "" : f.uso_id ? `<button type="button" data-quitar="${f.id}" title="Quitar la unidad asignada (vuelve al disponible)">✖</button>`
+      : `<button type="button" class="pri" data-asignar="${f.id}">Asignar</button>`) + `<button type="button" data-editar="${f.id}" title="Editar">✏</button>` : "";
+    const celdas = COLUMNAS.map((c) => {
+      let v = f[c.campo] ?? "";
+      if (c.campo === "transporte") {
+        const chip = !vacia(v) && !f.transporte_id ? ' <span class="chip warn" title="No está vinculado a un transporte del sistema">sin vincular</span>'
+          : f.uso_id ? ' <span class="chip ok" title="Asignada desde el disponible">✔</span>' : "";
+        return `<td class="tte">${esc(v)}${chip}</td>`;
+      }
+      return `<td class="${c.campo === "cliente" ? "cli" : ""}" title="${esc(v)}">${esc(v)}</td>`;
+    }).join("");
+    return `<tr class="${f.facturada ? "facturada" : ""} ${vacia(f.transporte) && !f.facturada ? "sin-asignar" : ""}" data-id="${f.id}">
+      <td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""} ${GESTION ? "" : "disabled"}></td><td><div class="acc-fila">${acc}</div></td>${celdas}</tr>`;
+  }).join("");
+  $("n-sel").textContent = SEL.size;
+}
+
+// ------------------------------------------------------------------ selección y lote
+$("t-crono").addEventListener("change", (e) => {
+  if (e.target.dataset.sel) { const id = Number(e.target.dataset.sel); e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; }
+});
+$("sel-todo").onchange = (e) => { SEL = new Set(e.target.checked ? FILAS.map((f) => f.id) : []); pintar(); };
+document.querySelectorAll("[data-lote]").forEach((b) => b.onclick = async () => {
+  if (!SEL.size) return alert("Marcá primero las cargas (casilla de la izquierda).");
+  const a = b.dataset.lote;
+  if (a === "borrar" && !confirm(`¿Borrar ${SEL.size} carga(s) del crono? Si tenían unidad asignada, vuelve al disponible.`)) return;
+  try { await api("/api/crono-lote/" + a, { ids: [...SEL] }); ver(); } catch (e) { alert(e.message); }
+});
+function copiar(texto) {
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(texto);
+  const ta = document.createElement("textarea"); ta.value = texto; ta.style.position = "fixed"; ta.style.opacity = "0";
+  document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); return Promise.resolve();
+}
+$("b-copiar").onclick = () => {
+  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : FILAS;
+  const tsv = [COLUMNAS.map((c) => c.titulo).join("\t"), ...filas.map((f) => COLUMNAS.map((c) => String(f[c.campo] ?? "").replace(/\t/g, " ")).join("\t"))].join("\n");
+  copiar(tsv).then(() => estado(`📋 ${filas.length} carga(s) copiadas: pegalas en el mail o en el Excel`));
+};
+
+// ------------------------------------------------------------------ asignar / quitar / editar
+let CAND = [];
+$("t-crono").addEventListener("click", async (e) => {
+  const t = e.target;
+  if (t.dataset.asignar) abrirAsignar(Number(t.dataset.asignar));
+  else if (t.dataset.quitar) {
+    if (!confirm("¿Quitar la unidad asignada? Vuelve al disponible.")) return;
+    try { await api(`/api/crono/${t.dataset.quitar}/quitar`, {}); ver(); } catch (er) { alert(er.message); }
+  } else if (t.dataset.editar) abrirEditar(Number(t.dataset.editar));
+});
+async function abrirAsignar(id) {
+  ACTUAL = id;
+  try {
+    const d = await api(`/api/crono/${id}/candidatas`);
+    const f = d.carga; CAND = d.unidades;
+    $("a-carga").textContent = f.carga;
+    $("a-info").innerHTML = `${esc(f.cliente || "")}<br><b>${d.refri ? "❄ cámara" : "seco"}</b> · ${esc(f.pl || "?")} pallets · carga ${esc(f.fecha_p || "")} ${esc(f.hora_p || "")}`;
+    $("a-buscar").value = ""; listarCand(); $("d-asignar").showModal(); $("a-buscar").focus();
+  } catch (e) { alert(e.message); }
+}
+function listarCand() {
+  const q = $("a-buscar").value.trim().toLowerCase();
+  const v = CAND.filter((u) => !q || [u.transporte, u.patente, u.patente2, u.patente3, u.chofer_nombre, u.chofer_dni].join(" ").toLowerCase().includes(q));
+  $("a-lista").innerHTML = v.map((u, i) => `<tr class="${u.ok ? "" : "aviso-fila"}"><td>${esc(u.transporte)}</td>
+    <td class="pat">${esc([u.patente, u.patente2, u.patente3].filter(Boolean).join(" + "))}</td><td>${u.tipo === "refri" ? "❄ refri" : "seco"}</td>
+    <td class="n">${u.pallets}</td><td>${esc((u.eta || "").replace("T", " ").slice(5, 16))}</td><td>${esc(u.chofer_nombre || u.chofer_dni || "—")}
+    ${u.avisos.length ? `<small>⚠ ${esc(u.avisos.join(" · "))}</small>` : ""}</td>
+    <td><button type="button" class="${u.ok ? "pri" : ""}" data-elegir="${esc(u.patente)}">Asignar</button></td></tr>`).join("")
+    || '<tr><td colspan="7" class="vacio">No hay unidades disponibles hoy.</td></tr>';
+}
+$("a-buscar").oninput = listarCand;
+$("a-lista").onclick = async (e) => {
+  const p = e.target.dataset.elegir; if (!p) return;
+  const u = CAND.find((x) => x.patente === p);
+  if (u.avisos.length && !confirm(`Ojo: ${u.avisos.join(" · ")}.\n\n¿Asignar igual?`)) return;
+  try { await api(`/api/crono/${ACTUAL}/asignar`, { patente: p }); $("d-asignar").close(); ver(); } catch (er) { alert(er.message); }
+};
+function abrirEditar(id) {
+  const f = FILAS.find((x) => x.id === id); ACTUAL = id;
+  $("e-carga").textContent = f.carga;
+  const bloq = f.uso_id ? ["transporte", "chofer", "dni", "tractor", "semi", "pl_unidad"] : [];
+  $("e-campos").innerHTML = COLUMNAS.filter((c) => c.campo !== "carga").map((c) =>
+    `<label>${esc(c.titulo)}${c.campo.endsWith("unidad") ? " (unidad)" : c.campo === "custodia_nota" ? " (nota)" : ""}
+      <input data-campo="${c.campo}" value="${esc(f[c.campo] ?? "")}" ${bloq.includes(c.campo) ? 'disabled title="Viene de la unidad asignada: quitá la asignación para cambiarlo"' : ""}></label>`).join("");
+  $("d-editar").showModal();
+}
+$("e-guardar").onclick = async (e) => {
+  e.preventDefault();
+  const campos = {}; $("e-campos").querySelectorAll("input:not([disabled])").forEach((i) => campos[i.dataset.campo] = i.value);
+  try { await api(`/api/crono/${ACTUAL}/editar`, { campos }); $("d-editar").close(); ver(); } catch (er) { alert(er.message); }
+};
+// vincular «ROCCA» → transporte del sistema
+let ALIAS = "";
+$("sin-vincular").onclick = (e) => { if (e.target.dataset.alias) { ALIAS = e.target.dataset.alias; $("al-texto").textContent = ALIAS; $("d-alias").showModal(); } };
+$("al-ok").onclick = async (e) => {
+  e.preventDefault();
+  try { const r = await api("/api/crono-lote/alias", { texto: ALIAS, transporte_id: $("al-tte").value });
+        $("d-alias").close(); estado(`✔ «${ALIAS}» = ${r.transporte} (${r.filas} cargas vinculadas)`); ver(); } catch (er) { alert(er.message); }
+};
+
+// ------------------------------------------------------------------ cargar (pegar o archivo)
+if (GESTION) {
+  $("c-base").value = $("f-base").value;
+  let FILAS_ARCH = null;
+  $("c-archivo").onchange = async () => {
+    const a = $("c-archivo").files[0]; FILAS_ARCH = null; $("c-importar").disabled = true; if (!a) return;
+    const wb = XLSX.read(await a.arrayBuffer(), { cellDates: true, dense: true });
+    for (const h of wb.SheetNames) {
+      const filas = XLSX.utils.sheet_to_json(wb.Sheets[h], { header: 1, raw: false, blankrows: false, defval: "", dateNF: "dd/mm/yyyy" });
+      if (filas.some((r) => r.some((x) => /^cargas?$/i.test(String(x).trim())))) { FILAS_ARCH = filas; $("c-estado").textContent = `${a.name} · hoja «${h}» · ${filas.length} filas`; break; }
+    }
+    if (!FILAS_ARCH) $("c-estado").textContent = "No encuentro la columna CARGA en el archivo.";
+  };
+  $("c-texto").oninput = () => { FILAS_ARCH = null; $("c-archivo").value = ""; $("c-importar").disabled = true; };
+  async function correr(simular) {
+    const cuerpo = { base: $("c-base").value, simular };
+    if (FILAS_ARCH) cuerpo.filas = FILAS_ARCH; else cuerpo.texto = $("c-texto").value;
+    if (!FILAS_ARCH && !cuerpo.texto.trim()) return alert("Pegá las filas del crono o elegí el archivo.");
+    try {
+      const d = await api("/api/crono/importar", cuerpo);
+      const cols = COLUMNAS.filter((c) => d.vista.some((f) => f[c.campo]));
+      $("c-res").innerHTML = `<p>${simular ? "Revisión" : "✔ Cargado"}: <b>${d.leidas}</b> cargas · <b>${d.nuevas}</b> nuevas · <b>${d.actualizadas}</b> se actualizan · ${d.sin_cambios} sin cambios`
+        + (d.repetidas ? ` · ${d.repetidas} repetidas en lo pegado` : "")
+        + (d.sin_vincular.length ? `<br>⚠ Transportes que no reconozco: <b>${d.sin_vincular.map(esc).join(", ")}</b> (después los vinculás)` : "")
+        + `<br><span class="suave">Columnas ${esc(d.modo)}</span></p>`
+        + `<div class="tabla vista-previa"><table><thead><tr>${cols.map((c) => `<th>${esc(c.titulo)}</th>`).join("")}</tr></thead><tbody>`
+        + d.vista.map((f) => `<tr>${cols.map((c) => `<td>${esc(f[c.campo] ?? "")}</td>`).join("")}</tr>`).join("") + "</tbody></table></div>";
+      $("c-importar").disabled = !simular || !(d.nuevas + d.actualizadas);
+      if (!simular) { $("c-texto").value = ""; $("f-base").value = $("c-base").value; guardar("base", $("c-base").value); ver(); }
+    } catch (e) { $("c-res").innerHTML = `<p class="error">✖ ${esc(e.message)}</p>`; }
+  }
+  $("c-revisar").onclick = () => correr(true);
+  $("c-importar").onclick = () => correr(false);
+}
+ver();
+</script>
+{% endraw %}
+{% endblock %}

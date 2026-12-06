@@ -72,6 +72,24 @@
   #msg.ok { background: var(--ok-bg); } #msg.err { background: var(--bad-bg); color: var(--bad); }
   .vacio { color: var(--muted); margin: 0; }
   @media (prefers-reduced-motion: no-preference) { #msg { transition: opacity .3s; } }
+  /* Pestañas Disponible | Crono (el crono muestra solo las cargas asignadas a este transporte) */
+  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: .3rem 0; }
+  .tabs button { padding: .75rem; border-radius: 10px; border: 2px solid var(--line); background: var(--card); color: var(--fg); font-weight: 800; cursor: pointer; }
+  .tabs button[aria-selected=true] { border-color: var(--accent); color: var(--accent); }
+  .tabs .n { display: inline-block; min-width: 1.4rem; padding: 0 .35rem; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-size: .8rem; }
+  body.tab-crono #form, body.tab-crono #hoy, body.tab-crono #resultado-gcg { display: none !important; }
+  body:not(.tab-crono) #crono { display: none; }
+  .cr { background: var(--bg); border-radius: 10px; padding: .7rem .8rem; display: grid; gap: .3rem; border-left: 4px solid var(--accent); }
+  .cr.fact { border-left-color: var(--refri); opacity: .75; }
+  .cr .t { display: flex; justify-content: space-between; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
+  .cr .num { font-family: var(--mono); font-weight: 800; font-size: 1.05rem; }
+  .cr .cuando { font-weight: 700; }
+  .cr .cli { font-size: .88rem; }
+  .cr .d { color: var(--muted); font-size: .85rem; display: flex; flex-wrap: wrap; gap: .2rem .8rem; }
+  .cr .d b { color: var(--fg); }
+  .cr .eq { font-family: var(--mono); font-weight: 700; }
+  .dia { margin: .4rem 0 0; font-size: .85rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+  #b-copiar-crono { border: 1px solid var(--line); background: var(--card); color: var(--fg); border-radius: 10px; padding: .6rem; font-weight: 700; cursor: pointer; }
 </style>
 </head>
 <body>
@@ -81,7 +99,19 @@
     <p id="sub">Cargando…</p>
   </header>
 
+  <nav class="tabs" id="tabs" role="tablist" hidden>
+    <button type="button" role="tab" data-tab="disp" aria-selected="true">🚛 Disponible</button>
+    <button type="button" role="tab" data-tab="crono" aria-selected="false">📋 Crono <span class="n" id="n-crono" hidden></span></button>
+  </nav>
+
   <div id="msg" hidden></div>
+
+  <section class="card" id="crono">
+    <h2>Tus cargas asignadas</h2>
+    <p class="vacio" id="crono-sub">Cargando…</p>
+    <div id="crono-lista"></div>
+    <button type="button" id="b-copiar-crono" hidden>📋 Copiar todo (para pasarlo a tus choferes)</button>
+  </section>
 
   <section class="card" id="form" hidden>
     <h2>Informar unidad</h2>
@@ -332,7 +362,60 @@ $('lista').addEventListener('click', async e => {
   const b = e.target.closest('[data-sacar]'); if (!b) return;
   if (confirm('¿Sacar ' + b.dataset.sacar + ' del disponible?')) enviar('quita', { patente: b.dataset.sacar }); });
 $('eta').min = ahoraLocal(-24 * 60); $('eta').value = ahoraLocal(60);
-cargar();
+
+// ---------------------------------------------------------------- pestaña Crono: solo las cargas de este transporte
+let CRONO = [];
+const dmy = (iso) => iso ? iso.split('-').reverse().join('/') : '';
+function tab(t) {
+  document.body.classList.toggle('tab-crono', t === 'crono');
+  document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
+  try { sessionStorage.setItem('tab', t); } catch (e) {}
+  if (t === 'crono') cargarCrono();
+}
+document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => tab(b.dataset.tab));
+async function cargarCrono() {
+  try {
+    const r = await fetch(API + '/crono'); const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || d.detail || 'No se pudo leer el crono');
+    CRONO = d.filas;
+    const n = CRONO.filter((f) => !f.facturada).length;
+    $('n-crono').textContent = n; $('n-crono').hidden = !n;
+    $('crono-sub').textContent = CRONO.length ? `${CRONO.length} carga(s) de los últimos días y las próximas. Lo que cambie tu analista se ve acá.`
+      : 'Todavía no tenés cargas asignadas. Cuando tu analista te asigne una, aparece acá.';
+    let dia = '';
+    $('crono-lista').innerHTML = CRONO.map((f) => {
+      const cab = f.fecha_p_iso !== dia ? `<p class="dia">${f.fecha_p_iso ? 'Carga del ' + dmy(f.fecha_p_iso) : 'Sin fecha'}</p>` : '';
+      dia = f.fecha_p_iso;
+      const eq = [f.tractor, f.semi].filter(Boolean).join(' + ');
+      return cab + `<div class="cr ${f.facturada ? 'fact' : ''}">
+        <div class="t"><span class="num">Carga ${esc(f.carga)}</span><span class="cuando">🕒 ${esc(f.fecha_p || '')} ${esc(f.hora_p || '')} · ${esc(f.base)}</span></div>
+        ${f.cliente ? `<div class="cli">${esc(f.cliente)}</div>` : ''}
+        <div class="d">${f.pl ? `<span><b>${esc(f.pl)}</b> pallets</span>` : ''}${f.kg ? `<span><b>${esc(f.kg)}</b> kg</span>` : ''}
+          ${f.temp ? `<span>${/CAMARA/i.test(f.temp) && !/NO\s*CAMA/i.test(f.temp) ? '❄ ' : ''}${esc(f.temp)}</span>` : ''}
+          ${f.fecha_t || f.hora_t ? `<span>Turno: <b>${esc(f.fecha_t || '')} ${esc(f.hora_t || '')}</b></span>` : ''}
+          ${f.observacion ? `<span>${esc(f.observacion)}</span>` : ''}
+          ${f.custodia && !['-', '--'].includes(f.custodia.trim()) ? `<span>Custodia: <b>${esc(f.custodia)}</b></span>` : ''}
+          ${f.custodia_nota ? `<span>${esc(f.custodia_nota)}</span>` : ''}</div>
+        <div class="d">${eq ? `<span class="eq">${esc(eq)}</span>` : ''}${f.chofer || f.dni ? `<span>👤 ${esc(f.chofer || '')} ${f.dni ? '· DNI ' + esc(f.dni) : ''}</span>` : ''}
+          ${f.facturada ? '<span>🟦 facturada</span>' : ''}</div></div>`;
+    }).join('');
+    $('b-copiar-crono').hidden = !CRONO.length;
+  } catch (e) { $('crono-sub').textContent = e.message; }
+}
+$('b-copiar-crono').onclick = () => {
+  const cols = d => [d.carga, d.base, d.fecha_p, d.hora_p, d.cliente, d.pl, d.kg, d.temp, d.fecha_t, d.hora_t, d.observacion, d.custodia, d.chofer, d.dni, d.tractor, d.semi];
+  const txt = ['CARGA\tBASE\tFECHAP\tHORAP\tCLIENTE\tPL\tKg\tTEMP\tFECHAT\tHORAT\tOBSERVACION\tCustodia\tCHOFER\tDNI\tTRACTOR\tSEMI',
+               ...CRONO.map((f) => cols(f).map((x) => String(x ?? '').replace(/\t/g, ' ')).join('\t'))].join('\n');
+  const ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); aviso('📋 Copiado: pegalo en WhatsApp o en un mail', true);
+};
+cargar().then(() => {
+  if (!T || $('form').hidden) return;
+  $('tabs').hidden = false;
+  cargarCrono();
+  let t0 = null; try { t0 = sessionStorage.getItem('tab'); } catch (e) {}
+  if (t0 === 'crono') tab('crono');
+});
 </script>
 </body>
 </html>
