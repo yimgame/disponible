@@ -389,7 +389,7 @@ def cargas_para_unidad(patente, base=None, transporte_id=None, fecha=None):
     return {"unidad": u, "cargas": salida, "bases": bases}
 
 
-def asignar(cid, patente, usuario, fecha=None, rol="analista", transporte_id=None):
+def asignar(cid, patente, usuario, fecha=None, rol="analista", transporte_id=None, motivo=None):
     """Asigna una unidad del disponible a la carga (se descuenta y completa la fila). transporte_id = lo hace el
     coordinador: la carga tiene que estar asignada a su transporte y la unidad tiene que ser suya."""
     f = obtener(cid)
@@ -404,7 +404,8 @@ def asignar(cid, patente, usuario, fecha=None, rol="analista", transporte_id=Non
         if not u0 or u0["transporte_id"] != transporte_id:
             raise logica.Error("Esa unidad no es de tu transporte.")
     uso = logica.usar(patente, {"destino": f["base"], "viaje": f["carga"], "planta": f["base"],
-                                "detalle": (f.get("cliente") or "")[:300], "_crono": True, "_rol": rol}, usuario, fecha)
+                                "detalle": (f.get("cliente") or "")[:300], "_crono": True, "_rol": rol, "_motivo": motivo},
+                       usuario, fecha)
     u = next((x for x in logica.estado_dia(uso["fecha"])["filas"] if x["patente"] == uso["patente"]), {})
     remolques = " / ".join(x for x in (u.get("patente2"), u.get("patente3")) if x)
     cambios = {"transporte_id": uso["transporte_id"], "transporte": uso["transporte"], "chofer": u.get("chofer_nombre") or "",
@@ -416,7 +417,7 @@ def asignar(cid, patente, usuario, fecha=None, rol="analista", transporte_id=Non
     return obtener(cid)
 
 
-def quitar(cid, usuario, rol="analista", transporte_id=None):
+def quitar(cid, usuario, rol="analista", transporte_id=None, motivo=None):
     """Quita la UNIDAD (vuelve al disponible). La carga sigue asignada a su transporte."""
     f = obtener(cid)
     if f["facturada"]:
@@ -425,7 +426,7 @@ def quitar(cid, usuario, rol="analista", transporte_id=None):
         raise logica.Error("Esa carga no está asignada a tu transporte.")
     if f["uso_id"]:
         try:
-            logica.anular_uso(f["uso_id"], usuario, rol)        # la unidad vuelve al disponible (y se anota)
+            logica.anular_uso(f["uso_id"], usuario, rol, motivo)   # la unidad vuelve al disponible (y se anota)
         except logica.Error:
             pass
     vacio = {k: None for k in UNIDAD} | {"uso_id": None, "asignado_por": None, "asignado_en": None,
@@ -433,6 +434,32 @@ def quitar(cid, usuario, rol="analista", transporte_id=None):
     with closing(db.con()) as c, c:
         c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in vacio)} WHERE id=?", [*vacio.values(), cid])
     return obtener(cid)
+
+
+def reasignar(cid, patente, usuario, rol="analista", transporte_id=None, motivo=None):
+    """Cambia la unidad de la carga: libera la que tenía (vuelve al disponible) y asigna otra. Si la nueva no se puede
+    asignar, intenta dejar la anterior como estaba."""
+    f = obtener(cid)
+    if not f["uso_id"]:
+        raise logica.Error("Esa carga no tiene unidad asignada: usá «Asignar unidad».")
+    nueva = logica.norm_patente(patente)
+    if not nueva:
+        raise logica.Error("Elegí la unidad nueva.")
+    if nueva == logica.norm_patente(f["tractor"] or ""):
+        raise logica.Error("Esa ya es la unidad de la carga.")
+    anterior = f["tractor"]
+    quitar(cid, usuario, rol, transporte_id, motivo)
+    try:
+        r = asignar(cid, nueva, usuario, rol=rol, transporte_id=transporte_id, motivo=motivo)
+        registro.anotar("reasigno_unidad", usuario, rol, (r["transporte_id"], r["transporte"]), patente=nueva,
+                        carga=f["carga"], base=f["base"], anterior=anterior, motivo=motivo)
+        return r
+    except logica.Error:
+        try:
+            asignar(cid, anterior, usuario, rol=rol, transporte_id=transporte_id, motivo="vuelve: no se pudo reasignar")
+        except logica.Error:
+            pass
+        raise
 
 
 def asignar_transporte(cid, transporte_id, usuario):

@@ -23,7 +23,9 @@ ACCIONES = {
     "puso_disponible": "Puso disponible", "saco_disponible": "Sacó del disponible",
     "rechazo_no_corresponde": "Intentó cargar una unidad/chofer que no es suyo",
     "asigno_carga_transporte": "Asignó la carga a un transporte", "quito_carga_transporte": "Sacó la carga del transporte",
-    "asigno_unidad": "Asignó unidad (base / carga)", "quito_unidad": "Quitó la unidad asignada",
+    "asigno_unidad": "Asignó unidad (base / carga)", "quito_unidad": "Liberó / quitó la unidad (vuelve al disponible)",
+    "reasigno_unidad": "Reasignó la carga a otra unidad", "edito_chofer": "Editó datos del chofer (celular)",
+    "reconsulto_gcg": "Volvió a consultar GCG", "agrego_bloqueo": "Agregó un bloqueo manual", "quito_bloqueo": "Quitó un bloqueo manual",
     "facturada": "Marcó facturada", "no_facturada": "Quitó facturada", "edito_carga": "Editó la carga",
     "borro_carga": "Borró la carga", "importo_crono": "Cargó / actualizó el crono",
 }

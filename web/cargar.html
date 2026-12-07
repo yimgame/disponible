@@ -73,12 +73,32 @@
   .vacio { color: var(--muted); margin: 0; }
   @media (prefers-reduced-motion: no-preference) { #msg { transition: opacity .3s; } }
   /* Pestañas Disponible | Crono (el crono muestra solo las cargas asignadas a este transporte) */
-  .tabs { display: grid; grid-template-columns: 1fr 1fr; gap: .4rem; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: .3rem 0; }
+  .tabs { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: .4rem; position: sticky; top: 0; z-index: 2; background: var(--bg); padding: .3rem 0; }
   .tabs button { padding: .75rem; border-radius: 10px; border: 2px solid var(--line); background: var(--card); color: var(--fg); font-weight: 800; cursor: pointer; }
   .tabs button[aria-selected=true] { border-color: var(--accent); color: var(--accent); }
   .tabs .n { display: inline-block; min-width: 1.4rem; padding: 0 .35rem; border-radius: 999px; background: var(--accent); color: var(--accent-fg); font-size: .8rem; }
-  body.tab-crono #form, body.tab-crono #hoy, body.tab-crono #resultado-gcg { display: none !important; }
+  .tabs button { padding: .75rem .3rem; }
+  body.tab-crono #form, body.tab-crono #hoy, body.tab-crono #resultado-gcg,
+  body.tab-choferes #form, body.tab-choferes #hoy, body.tab-choferes #resultado-gcg { display: none !important; }
   body:not(.tab-crono) #crono { display: none; }
+  body:not(.tab-choferes) #choferes { display: none; }
+  .cr .bots { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; margin-top: .2rem; }
+  .cr .bots .accion { padding: .55rem .3rem; text-align: center; }
+  .accion.wa { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
+  .accion:disabled { opacity: .45; cursor: not-allowed; }
+  dialog#dlg-editar { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--fg); width: min(30rem, calc(100vw - 1.5rem)); padding: 1rem; }
+  dialog#dlg-editar::backdrop { background: rgba(0,0,0,.6); }
+  dialog#dlg-editar h2 { margin: 0 0 .3rem; font-size: 1.05rem; }
+  dialog#dlg-editar textarea { width: 100%; min-height: 3.2rem; font: inherit; padding: .5rem; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); box-sizing: border-box; }
+  .opciones { display: grid; gap: .4rem; margin: .6rem 0; }
+  .opciones button { text-align: left; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 10px; padding: .6rem .7rem; font: inherit; cursor: pointer; }
+  .opciones button small { display: block; color: var(--muted); font-weight: 400; }
+  .opciones button[aria-pressed=true] { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .ch { background: var(--bg); border-radius: 10px; padding: .7rem .8rem; display: grid; gap: .35rem; border-left: 4px solid var(--accent); }
+  .ch.rojo { border-left-color: var(--bad); } .ch.amarillo { border-left-color: var(--warn); } .ch.sin_dato { border-left-color: var(--line); }
+  .ch .t { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; align-items: baseline; }
+  .ch .cel { display: flex; gap: .4rem; } .ch .cel input { flex: 1; min-width: 0; }
+  .ch .bloq { color: var(--bad); font-weight: 700; font-size: .9rem; margin: 0; }
   .cr { background: var(--bg); border-radius: 10px; padding: .7rem .8rem; display: grid; gap: .3rem; border-left: 4px solid var(--accent); }
   .cr.fact { border-left-color: var(--refri); opacity: .75; }
   .cr .t { display: flex; justify-content: space-between; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
@@ -109,6 +129,7 @@
   <nav class="tabs" id="tabs" role="tablist" hidden>
     <button type="button" role="tab" data-tab="disp" aria-selected="true">🚛 Disponible</button>
     <button type="button" role="tab" data-tab="crono" aria-selected="false">📋 Crono <span class="n" id="n-crono" hidden></span></button>
+    <button type="button" role="tab" data-tab="choferes" aria-selected="false">👤 Choferes</button>
   </nav>
 
   <div id="msg" hidden></div>
@@ -117,8 +138,31 @@
     <h2>Tus cargas asignadas</h2>
     <p class="vacio" id="crono-sub">Cargando…</p>
     <div id="crono-lista"></div>
-    <button type="button" id="b-copiar-crono" hidden>📋 Copiar todo (para pasarlo a tus choferes)</button>
   </section>
+
+  <section class="card" id="choferes">
+    <h2>Tus choferes</h2>
+    <p class="vacio" id="ch-sub">La lista se arma sola con los choferes que vas informando en el disponible. Cargales el celular
+      (código de área + número, sin 0 ni 15) y en el crono podés mandarle a cada uno su carga por WhatsApp.</p>
+    <div id="ch-lista"></div>
+  </section>
+
+  <dialog id="dlg-editar">
+    <h2 id="ed-titulo">Editar carga</h2>
+    <p class="hint" id="ed-sub"></p>
+    <label for="ed-motivo">Motivo <span class="hint">(queda registrado)</span>
+      <textarea id="ed-motivo" maxlength="200" placeholder="ej. se rompió, sin chofer, cambio de equipo…"></textarea></label>
+    <div class="opciones" role="group" aria-label="Qué hacer con la unidad">
+      <button type="button" data-op="reasignar" aria-pressed="false">🔁 Reasignar <small>Poner otra de tus unidades en esta carga. La que estaba vuelve a tu disponible.</small></button>
+      <button type="button" data-op="liberar" aria-pressed="false">🔓 Liberar <small>Saca la unidad de esta carga y queda disponible para asignarla a otra.</small></button>
+      <button type="button" data-op="sacar" aria-pressed="false">✖ Sacar <small>Saca la unidad de esta carga y también del disponible (como «Sacar» de la lista).</small></button>
+    </div>
+    <div class="eleg" id="ed-unidades" hidden></div>
+    <div class="acciones" style="margin-top:.6rem">
+      <button type="button" class="btn si" id="ed-ok" disabled>Confirmar</button>
+      <button type="button" class="btn no" id="ed-cancelar">Cancelar</button>
+    </div>
+  </dialog>
 
   <section class="card" id="form" hidden>
     <h2>Informar unidad</h2>
@@ -162,8 +206,7 @@
       <input id="comentario" type="text" maxlength="200" placeholder="ej. se rompió, sin chofer…">
     </label>
     <div class="acciones">
-      <button class="btn si" id="btn-si" type="button">✔ Disponible</button>
-      <button class="btn no" id="btn-no" type="button">Sacar</button>
+      <button class="btn si" id="btn-si" type="button" style="grid-column: 1 / -1">✔ Disponible</button>
     </div>
   </section>
 
@@ -315,7 +358,7 @@ function revisar() {
 }
 
 async function enviar(accion, item) {
-  const btns = [$('btn-si'), $('btn-no')]; btns.forEach(b => b.disabled = true);
+  const btns = [$('btn-si')]; btns.forEach(b => b.disabled = true);
   try {
     const r = await fetch(`${API}/movimiento`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ accion, ...item, comentario: $('comentario').value.trim() }) });
@@ -360,7 +403,6 @@ $('config').addEventListener('change', () => { tocados.add('config'); aplicarCon
 $('chofer').addEventListener('input', revisar);
 document.querySelectorAll('.seg button').forEach(b => b.addEventListener('click', () => { tocados.add('tipo'); setTipo(b.dataset.v); }));
 $('btn-si').addEventListener('click', () => { const i = leerForm('agrega'); if (i) enviar('agrega', i); });
-$('btn-no').addEventListener('click', () => { const i = leerForm('quita'); if (i) enviar('quita', i); });
 $('lista').addEventListener('click', async e => {
   const g = e.target.closest('[data-gcg]');
   if (g) {
@@ -386,6 +428,8 @@ const dmy = (iso) => iso ? iso.split('-').reverse().join('/') : '';
 const esRefri = (t) => String(t || '').toUpperCase().replace(/NO[\s._-]*CAMA/g, 'NOCAMA').split(/[^A-Z]+/).some((p) => ['CAMARA', 'CAMA', 'REFRI', 'REFRIGERADO', 'REFRIGERADA', 'FRIO'].includes(p));
 function tab(t) {
   document.body.classList.toggle('tab-crono', t === 'crono');
+  document.body.classList.toggle('tab-choferes', t === 'choferes');
+  if (t === 'choferes') cargarChoferes();
   document.querySelectorAll('.tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === t)));
   try { sessionStorage.setItem('tab', t); } catch (e) {}
   if (t === 'crono') cargarCrono();
@@ -416,11 +460,14 @@ async function cargarCrono() {
           ${f.custodia_nota ? `<span>${esc(f.custodia_nota)}</span>` : ''}</div>
         <div class="d">${eq ? `<span class="eq">${esc(eq)}</span>` : ''}${f.chofer || f.dni ? `<span>👤 ${esc(f.chofer || '')} ${f.dni ? '· DNI ' + esc(f.dni) : ''}</span>` : ''}
           ${f.facturada ? '<span>🟦 facturada</span>' : ''}</div>
-        ${f.facturada ? '' : f.uso_id ? `<div><button type="button" class="accion" data-quitar-unidad="${f.id}">✖ Quitar la unidad</button></div>`
-          : !(f.tractor || '').trim() || ['-', '--'].includes((f.tractor || '').trim())
-            ? `<div><button type="button" class="accion pri" data-unidad-para="${f.id}">🚛 Asignar unidad</button></div><div class="eleg" data-eleg-carga="${f.id}" hidden></div>` : ''}</div>`;
+        ${!f.facturada && !f.uso_id && (!(f.tractor || '').trim() || ['-', '--'].includes((f.tractor || '').trim()))
+            ? `<div><button type="button" class="accion pri" data-unidad-para="${f.id}">🚛 Asignar unidad</button></div><div class="eleg" data-eleg-carga="${f.id}" hidden></div>` : ''}
+        <div class="bots">
+          <button type="button" class="accion" data-editar="${f.id}" ${f.facturada || !f.uso_id ? 'disabled title="sin unidad asignada"' : ''}>✏️ Editar</button>
+          <button type="button" class="accion" data-copiar="${f.id}">📋 Copiar</button>
+          <button type="button" class="accion wa" data-wa="${f.id}" title="${f.celular ? 'a ' + esc(f.chofer || f.dni) + ' (' + esc(f.celular) + ')' : 'el chofer no tiene celular: cargalo en Choferes'}">💬 WhatsApp</button>
+        </div></div>`;
     }).join('');
-    $('b-copiar-crono').hidden = !CRONO.length;
   } catch (e) { $('crono-sub').textContent = e.message; }
 }
 // ---- asignar: el coordinador elige qué unidad suya va a cada carga que le asignó el analista
@@ -452,11 +499,122 @@ $('crono-lista').addEventListener('click', async (e) => {
     if (u && !confirmarAvisos(u.avisos)) return;
     try { await postCrono(b.dataset.asignarCarga, 'asignar', { patente: b.dataset.patente }); aviso(`✔ ${b.dataset.patente} asignada a la carga`, true); cargar(); cargarCrono(); }
     catch (er) { aviso(er.message, false); }
-  } else if (b.dataset.quitarUnidad) {
-    if (!confirm('¿Quitar la unidad de esta carga? Vuelve a tu disponible.')) return;
-    try { await postCrono(b.dataset.quitarUnidad, 'quitar'); aviso('Unidad quitada: volvió a tu disponible', true); cargar(); cargarCrono(); }
-    catch (er) { aviso(er.message, false); }
+  } else if (b.dataset.editar) {
+    abrirEditar(CRONO.find(x => String(x.id) === b.dataset.editar));
+  } else if (b.dataset.copiar) {
+    copiarTexto(textoCarga(CRONO.find(x => String(x.id) === b.dataset.copiar)));
+  } else if (b.dataset.wa) {
+    const f = CRONO.find(x => String(x.id) === b.dataset.wa), tel = waNumero(f.celular);
+    if (!tel && !confirm(`${f.chofer || (f.dni ? 'El chofer DNI ' + f.dni : 'Esta carga')} no tiene celular cargado.\n¿Abrir WhatsApp para elegir el contacto a mano?\n(Cargalo en la pestaña Choferes y la próxima va directo.)`)) return;
+    window.open(`https://wa.me/${tel}?text=${encodeURIComponent(textoCarga(f))}`, '_blank', 'noopener');
   }
+});
+// ---- texto de la carga (para el chofer): copiar o mandar por WhatsApp
+function textoCarga(f) {
+  const eq = [f.tractor, f.semi].filter(Boolean).join(' + ');
+  const l = [`*Carga ${f.carga}* — ${f.base}`, `Presentación: ${f.fecha_p || ''} ${f.hora_p || ''}`.trim()];
+  if (f.cliente) l.push(`Entregas: ${f.cliente}`);
+  l.push([f.pl && `${f.pl} pallets`, f.kg && `${f.kg} kg`, f.temp && (esRefri(f.temp) ? '❄ ' : '') + f.temp].filter(Boolean).join(' · '));
+  if (f.fecha_t || f.hora_t) l.push(`Turno: ${f.fecha_t || ''} ${f.hora_t || ''}`.trim());
+  if (f.observacion) l.push(`Obs.: ${f.observacion}`);
+  if (f.custodia && !['-', '--'].includes(f.custodia.trim())) l.push(`Custodia: ${f.custodia}${f.custodia_nota ? ' (' + f.custodia_nota + ')' : ''}`);
+  if (eq) l.push(`Unidad: ${eq}`);
+  if (f.chofer || f.dni) l.push('Chofer: ' + [f.chofer, f.dni && 'DNI ' + f.dni].filter(Boolean).join(' · '));
+  return l.filter(Boolean).join('\n');
+}
+// Argentina: 54 9 + área + número (sin 0 ni 15). Si ya viene con 54, se respeta.
+const waNumero = (c) => { let d = String(c || '').replace(/\D/g, ''); if (!d) return ''; if (d.startsWith('54')) return d; return '549' + d.replace(/^0/, ''); };
+function copiarTexto(txt) {
+  const ok = () => aviso('📋 Copiado: pegalo en WhatsApp o donde quieras', true);
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(txt).then(ok, () => copiarViejo(txt, ok));
+  copiarViejo(txt, ok);
+}
+function copiarViejo(txt, ok) { const ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); ok(); }
+
+// ---- Editar: motivo + reasignar / liberar / sacar
+let ED = { f: null, op: '', patente: '' };
+function abrirEditar(f) {
+  if (!f) return;
+  ED = { f, op: '', patente: '' };
+  $('ed-titulo').textContent = `Editar carga ${f.carga}`;
+  $('ed-sub').textContent = `${f.base} · ${f.fecha_p || ''} ${f.hora_p || ''} · unidad ${[f.tractor, f.semi].filter(Boolean).join(' + ')}`;
+  $('ed-motivo').value = ''; $('ed-unidades').hidden = true; $('ed-unidades').innerHTML = '';
+  document.querySelectorAll('.opciones button').forEach(x => x.setAttribute('aria-pressed', 'false'));
+  $('ed-ok').disabled = true; $('ed-ok').textContent = 'Confirmar';
+  $('dlg-editar').showModal();
+}
+document.querySelector('.opciones').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-op]'); if (!b) return;
+  ED.op = b.dataset.op; ED.patente = '';
+  document.querySelectorAll('.opciones button').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+  const caja = $('ed-unidades');
+  $('ed-ok').textContent = { reasignar: '🔁 Reasignar', liberar: '🔓 Liberar la unidad', sacar: '✖ Sacar la unidad' }[ED.op];
+  $('ed-ok').disabled = ED.op === 'reasignar';
+  if (ED.op !== 'reasignar') { caja.hidden = true; return; }
+  caja.hidden = false; caja.innerHTML = '<small>Buscando tus unidades disponibles…</small>';
+  try {
+    const r = await fetch(`${API}/crono/${ED.f.id}/unidades`); const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || 'No se pudo');
+    caja._unidades = d.unidades;
+    caja.innerHTML = d.unidades.length ? '<small>Elegí la unidad nueva:</small>' + d.unidades.map(u => `<button type="button" class="op ${u.nivel}" data-nueva="${esc(u.patente)}">
+        <b>${esc([u.patente, u.patente2, u.patente3].filter(Boolean).join(' + '))}</b> · ${u.tipo === 'refri' ? '❄ refri' : 'seco'} · ${u.pallets} pl ${u.chofer_dni ? '· 👤 ' + esc(u.chofer_nombre || u.chofer_dni) : ''} — ${NIV[u.nivel]}
+        ${u.avisos.map(a => `<small class="${a.nivel}">${esc(a.texto)}</small>`).join('')}</button>`).join('')
+      : '<small>No tenés otras unidades disponibles. Ponelas en la pestaña Disponible.</small>';
+  } catch (er) { caja.innerHTML = `<small class="mal">${esc(er.message)}</small>`; }
+});
+$('ed-unidades').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-nueva]'); if (!b) return;
+  ED.patente = b.dataset.nueva;
+  $('ed-unidades').querySelectorAll('[data-nueva]').forEach(x => x.style.outline = x === b ? '2px solid var(--accent)' : '');
+  $('ed-ok').disabled = false; $('ed-ok').textContent = `🔁 Reasignar a ${ED.patente}`;
+});
+$('ed-cancelar').onclick = () => $('dlg-editar').close();
+$('ed-ok').onclick = async () => {
+  const { f, op, patente } = ED; if (!f || !op) return;
+  if (op === 'reasignar') { const u = ($('ed-unidades')._unidades || []).find(x => x.patente === patente); if (u && !confirmarAvisos(u.avisos)) return; }
+  $('ed-ok').disabled = true;
+  try {
+    await postCrono(f.id, op, { patente, motivo: $('ed-motivo').value.trim() });
+    $('dlg-editar').close();
+    aviso({ reasignar: `✔ Carga ${f.carga}: ahora va ${patente}; ${f.tractor} volvió a tu disponible`,
+            liberar: `🔓 ${f.tractor} liberada: está en tu disponible para otra carga`,
+            sacar: `✖ ${f.tractor} sacada de la carga y del disponible` }[op], true);
+    cargar(); cargarCrono();
+  } catch (er) { aviso(er.message, false); $('ed-ok').disabled = false; }
+};
+
+// ---------------------------------------------------------------- pestaña Choferes
+async function cargarChoferes() {
+  $('ch-lista').innerHTML = '<p class="vacio">Consultando tus choferes en GCG…</p>';
+  try {
+    const r = await fetch(API + '/choferes'); const d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo');
+    pintarChoferes(d.choferes);
+  } catch (e) { $('ch-lista').innerHTML = `<p class="vacio">${esc(e.message)}</p>`; }
+}
+function pintarChoferes(lista) {
+  $('ch-lista').style.display = 'grid'; $('ch-lista').style.gap = '.5rem';
+  $('ch-lista').innerHTML = lista.length ? lista.map(c => {
+    const g = c.gcg || {}, pend = g.pendientes || [];
+    return `<div class="ch ${c.bloqueado ? 'rojo' : esc(g.color || 'sin_dato')}">
+      <div class="t"><b>👤 ${esc(c.nombre || 'Sin nombre')}</b><span class="hint">DNI ${esc(c.dni)} · último ${dmy(c.ultima)}</span></div>
+      ${c.bloqueado ? `<p class="bloq">⛔ Bloqueado${c.bloqueos.length ? ': ' + c.bloqueos.map(esc).join(' · ') : ' (documentación crítica en GCG)'}</p>` : ''}
+      ${g.color ? gcgBloque('GCG', g, true) : ''}
+      <div class="cel"><input type="tel" inputmode="numeric" placeholder="Celular: ej. 1123456789" value="${esc(c.celular)}" data-cel="${esc(c.dni)}" aria-label="Celular de ${esc(c.nombre || c.dni)}">
+        <button type="button" class="accion" data-guardar-cel="${esc(c.dni)}">Guardar</button></div>
+    </div>`; }).join('')
+    : '<p class="vacio">Todavía no informaste choferes. Cuando pongas una unidad disponible con el DNI del chofer, aparece acá.</p>';
+}
+$('ch-lista').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-guardar-cel]'); if (!b) return;
+  const inp = document.querySelector(`[data-cel="${b.dataset.guardarCel}"]`);
+  b.disabled = true;
+  try {
+    const r = await fetch(`${API}/choferes/${encodeURIComponent(b.dataset.guardarCel)}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ celular: inp.value }) });
+    const d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo guardar');
+    aviso('✔ Celular guardado', true); pintarChoferes(d.choferes); cargarCrono();
+  } catch (er) { aviso(er.message, false); b.disabled = false; }
 });
 // Desde el disponible: «Asignar a una carga» → elegir la base → mis cargas de esa base esperando unidad
 async function listarCargasPara(patente, caja, base) {
@@ -492,19 +650,12 @@ $('lista').addEventListener('change', (e) => {
   listarCargasPara(s.dataset.basePara, s.closest('.eleg'), s.value);
 });
 
-$('b-copiar-crono').onclick = () => {
-  const cols = d => [d.carga, d.base, d.fecha_p, d.hora_p, d.cliente, d.pl, d.kg, d.temp, d.fecha_t, d.hora_t, d.observacion, d.custodia, d.chofer, d.dni, d.tractor, d.semi];
-  const txt = ['CARGA\tBASE\tFECHAP\tHORAP\tCLIENTE\tPL\tKg\tTEMP\tFECHAT\tHORAT\tOBSERVACION\tCustodia\tCHOFER\tDNI\tTRACTOR\tSEMI',
-               ...CRONO.map((f) => cols(f).map((x) => String(x ?? '').replace(/\t/g, ' ')).join('\t'))].join('\n');
-  const ta = document.createElement('textarea'); ta.value = txt; ta.style.position = 'fixed'; ta.style.opacity = '0';
-  document.body.appendChild(ta); ta.select(); document.execCommand('copy'); ta.remove(); aviso('📋 Copiado: pegalo en WhatsApp o en un mail', true);
-};
 cargar().then(() => {
   if (!T || $('form').hidden) return;
   $('tabs').hidden = false;
   cargarCrono();
   let t0 = null; try { t0 = sessionStorage.getItem('tab'); } catch (e) {}
-  if (t0 === 'crono') tab('crono');
+  if (t0 === 'crono' || t0 === 'choferes') tab(t0);
 });
 </script>
 </body>

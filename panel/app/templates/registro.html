@@ -28,7 +28,7 @@
 #t-reg td { vertical-align: top; } #t-reg td.det { font-size: .82rem; color: var(--muted); max-width: 32rem; }
 #t-reg .rol { display: block; font-size: .75rem; color: var(--muted); }
 #t-reg tr.r-rechazo_no_corresponde td { background: var(--bad-bg); }
-#t-reg tr.r-asigno_unidad td:nth-child(3), #t-reg tr.r-asigno_carga_transporte td:nth-child(3) { color: var(--ok); font-weight: 700; }
+#t-reg tr.r-asigno_unidad td:nth-child(3), #t-reg tr.r-asigno_carga_transporte td:nth-child(3), #t-reg tr.r-reasigno_unidad td:nth-child(3) { color: var(--ok); font-weight: 700; }
 #t-reg tr.r-quito_unidad td:nth-child(3), #t-reg tr.r-borro_carga td:nth-child(3) { color: var(--bad); font-weight: 700; }
 #t-reg a.filtro { cursor: pointer; }
 </style>
@@ -39,7 +39,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
 const ETIQ = { tipo: "tipo", pallets: "pallets", chofer_dni: "chofer", eta: "ETA", bloqueado: "bloqueo", comentario: "comentario", motivo: "motivo",
-  anterior: "antes era de", nuevas: "nuevas", actualizadas: "actualizadas", cargas: "cargas", cliente: "cliente" };
+  anterior: "antes", resultado: "resultado", se_desbloqueo: "se desbloqueó", nuevas: "nuevas", actualizadas: "actualizadas", cargas: "cargas", cliente: "cliente" };
 let FILAS = [];
 const q0 = new URLSearchParams(location.search);
 $("desde").value = q0.get("desde") || restar(HOY, 6); $("hasta").value = q0.get("hasta") || HOY; $("f-txt").value = q0.get("q") || "";

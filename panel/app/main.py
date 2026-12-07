@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, crono, db, gcg_api, logica, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, db, gcg_api, logica, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -37,6 +37,7 @@ def _inicio():
     db.iniciar()
     crono.iniciar()
     registro.iniciar()
+    choferes.iniciar()
     secretos.iniciar()
     auth.iniciar()
     respaldo.iniciar()
@@ -632,7 +633,7 @@ async def consulta_bloqueo(req: Request):
     f = {k: str(v) for k, v in (await req.form()).items()}
     try:
         if f.get("accion") == "quitar":
-            logica.quitar_bloqueo(_int(f.get("id")))
+            logica.quitar_bloqueo(_int(f.get("id")), u["usuario"])
             msg = "Bloqueo quitado."
         else:
             logica.agregar_bloqueo(f.get("tipo"), f.get("clave"), f.get("motivo"), u["usuario"])
@@ -740,12 +741,36 @@ def publico_alertas(token: str, patente: str = "", patente2: str = "", patente3:
             "clases": {p: logica.clase_equipo(p) for p in pats}}
 
 
+def _crono_tte(t):
+    """Las cargas del transporte con el celular del chofer (de su lista de choferes) para mandarle la carga por WhatsApp."""
+    cel = choferes.celulares(t["id"])
+    return [{**f, "celular": cel.get(f.get("dni") or "", "")} for f in crono.del_transporte(t["id"])]
+
+
 @app.get(PREFIJO + "/publico/t/{token}/crono")
 def publico_crono(token: str):
     """Pestaña «Crono» del transporte: solo sus cargas (unos días atrás y los próximos)."""
     t = _transporte_token(token)
-    return {"ok": True, "transporte": t["nombre"], "filas": crono.del_transporte(t["id"]),
+    return {"ok": True, "transporte": t["nombre"], "filas": _crono_tte(t),
             "columnas": [{"campo": c, "titulo": tt} for c, tt, _ in crono.COLUMNAS]}
+
+
+# Pestaña «Choferes»: los que fue informando en el disponible, con GCG (qué debe, bloqueado) y el celular.
+@app.get(PREFIJO + "/publico/t/{token}/choferes")
+def publico_choferes(token: str):
+    t = _transporte_token(token)
+    return {"ok": True, "choferes": choferes.listar(t)}
+
+
+@app.post(PREFIJO + "/publico/t/{token}/choferes/{dni}")
+async def publico_chofer_guardar(token: str, dni: str, req: Request):
+    t = _transporte_token(token)
+    try:
+        b = await req.json()
+        choferes.guardar(t, dni, b.get("celular"), b.get("nombre"))
+    except logica.Error as e:
+        return _err(e)
+    return {"ok": True, "choferes": choferes.listar(t)}
 
 
 # El coordinador del transporte elige qué unidad suya va a cada carga que el analista le asignó.
@@ -776,15 +801,29 @@ async def publico_crono_accion(token: str, cid: int, accion: str, req: Request):
     quien = f"Coordinador {t['nombre']}"
     try:
         b = await req.json() if (await req.body()) else {}
+        motivo = str(b.get("motivo") or "").strip()[:200] or None
         if accion == "asignar":
-            crono.asignar(cid, b.get("patente"), quien, rol="transporte", transporte_id=t["id"])
-        elif accion == "quitar":
-            crono.quitar(cid, quien, rol="transporte", transporte_id=t["id"])
+            crono.asignar(cid, b.get("patente"), quien, rol="transporte", transporte_id=t["id"], motivo=motivo)
+        elif accion in ("quitar", "liberar"):          # la unidad vuelve al disponible: sirve para otra carga
+            crono.quitar(cid, quien, rol="transporte", transporte_id=t["id"], motivo=motivo)
+        elif accion == "reasignar":                     # otra unidad para esta carga; la anterior vuelve al disponible
+            crono.reasignar(cid, b.get("patente"), quien, rol="transporte", transporte_id=t["id"], motivo=motivo)
+        elif accion == "sacar":                         # sale de la carga Y del disponible (como «Sacar» de la lista)
+            f = crono.obtener(cid)
+            if f["transporte_id"] != t["id"]:
+                raise logica.Error("Esa carga no está asignada a tu transporte.")
+            pat = logica.norm_patente(f["tractor"] or "")
+            if not f["uso_id"] or not pat:
+                raise logica.Error("Esa carga no tiene unidad asignada.")
+            crono.quitar(cid, quien, rol="transporte", transporte_id=t["id"], motivo=motivo)
+            hoy = next((x for x in logica.estado_dia(None, t["id"])["filas"] if x["patente"] == pat), None)
+            if hoy and hoy["estado"] == "disponible":
+                logica.registrar_movimiento(t, {"accion": "quita", "patente": pat, "comentario": motivo or "sacada desde la carga"}, "link")
         else:
             raise HTTPException(404)
     except logica.Error as e:
         return _err(e)
-    return {**_mio(t), "crono": crono.del_transporte(t["id"])}
+    return {**_mio(t), "crono": _crono_tte(t)}
 
 
 @app.post(PREFIJO + "/publico/t/{token}/gcg/{mid}")

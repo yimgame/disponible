@@ -597,6 +597,10 @@ def reconsultar_gcg(mov_id, transporte_id=None, por=""):
     res = {"movimiento_id": mov_id, "patente": m["patente"], "patentes": [p for p, _ in eq], "transporte": m["transporte"], "gcg": det,
            "bloqueado": 1 if bloq else 0, "se_desbloqueo": bool(antes and not bloq), "alertas": al, "por": por}
     webhooks.enviar("gcg_reconsulta", res)
+    quien = {"transporte": f"Coordinador {m['transporte']}", "agente": "Agente (API)"}.get(por, por)
+    registro.anotar("reconsulto_gcg", quien, por if por in ("transporte", "agente") else "analista",
+                    (m["transporte_id"], m["transporte"]), patente=" + ".join(p for p, _ in eq),
+                    resultado="bloqueada" if bloq else "en orden", se_desbloqueo="sí" if res["se_desbloqueo"] else None)
     return res
 
 
@@ -709,7 +713,8 @@ def usar(patente, datos, usuario, fecha=None):
                               list(uso.values())).lastrowid
     registro.anotar("asigno_unidad", usuario, datos.get("_rol", "analista"), (uso["transporte_id"], uso["transporte"]),
                     patente=" + ".join(x for x in (p, f.get("patente2"), f.get("patente3")) if x), carga=uso["viaje"] or None,
-                    base=destino, tipo=uso["tipo"], pallets=uso["pallets"], chofer_dni=f.get("chofer_dni"))
+                    base=destino, tipo=uso["tipo"], pallets=uso["pallets"], chofer_dni=f.get("chofer_dni"),
+                    motivo=datos.get("_motivo") or None)
     webhooks.enviar("uso", uso)
     if not datos.get("_crono"):                  # «Asignar» con base + nº de carga del crono → completa esa fila
         from . import crono
@@ -717,14 +722,14 @@ def usar(patente, datos, usuario, fecha=None):
     return uso
 
 
-def anular_uso(uid, usuario, rol="analista"):
+def anular_uso(uid, usuario, rol="analista", motivo=None):
     with closing(db.con()) as c, c:
         r = c.execute("SELECT * FROM usos WHERE id=? AND anulado=0", (uid,)).fetchone()
         if not r:
             raise Error("No existe ese uso (o ya estaba anulado).")
         c.execute("UPDATE usos SET anulado=1, anulado_por=?, anulado_en=? WHERE id=?", (usuario, db.ahora_iso(), uid))
     registro.anotar("quito_unidad", usuario, rol, (r["transporte_id"], r["transporte"]), patente=r["patente"],
-                    carga=r["viaje"] or None, base=r["destino"])
+                    carga=r["viaje"] or None, base=r["destino"], motivo=motivo)
     webhooks.enviar("uso_anulado", {**dict(r), "anulado_por": usuario})
     from . import crono
     crono.al_anular_uso(uid)
@@ -753,11 +758,17 @@ def agregar_bloqueo(tipo, clave, motivo, usuario, origen="manual"):
                      ON CONFLICT(tipo, clave, origen) DO UPDATE SET motivo=excluded.motivo, activo=1,
                      creado=excluded.creado, creado_por=excluded.creado_por""",
                   (tipo, clave, _txt(motivo, 300) or None, origen, db.ahora_iso(), usuario))
+    registro.anotar("agrego_bloqueo", usuario, "analista", patente=clave if tipo == "unidad" else f"chofer DNI {clave}",
+                    motivo=_txt(motivo, 300) or None)
 
 
-def quitar_bloqueo(bid):
+def quitar_bloqueo(bid, usuario=None):
     with closing(db.con()) as c, c:
+        b = c.execute("SELECT * FROM bloqueos WHERE id=?", (bid,)).fetchone()
         c.execute("UPDATE bloqueos SET activo=0 WHERE id=?", (bid,))
+    if b:
+        registro.anotar("quito_bloqueo", usuario, "analista", patente=b["clave"] if b["tipo"] == "unidad" else f"chofer DNI {b['clave']}",
+                        motivo=b["motivo"])
 
 
 def bloqueos(activos=True):
