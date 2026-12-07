@@ -37,21 +37,45 @@ ROLES = {"analista": "Analista", "jrt": "JRT", "admin": "Administrador", "transp
 def iniciar():
     with closing(db.con()) as c, c:
         c.executescript(ESQUEMA)
+        if "carga_foto" not in {r["name"] for r in c.execute("PRAGMA table_info(registro)")}:
+            c.execute("ALTER TABLE registro ADD COLUMN carga_foto TEXT")   # la fila del crono en ese momento (JSON)
+
+
+def _foto_carga(carga, base):
+    """La fila del crono de esa carga tal como estaba al momento de la operación (si existe)."""
+    if not carga:
+        return None
+    try:
+        from .crono import COLUMNAS               # import local: crono importa este módulo
+        with closing(db.con()) as c:
+            q, a = "SELECT * FROM crono WHERE carga=?", [str(carga).strip()]
+            if base:
+                q += " AND base=? COLLATE NOCASE"; a.append(base)
+            r = c.execute(q + " ORDER BY id DESC LIMIT 1", a).fetchone()
+        if not r:
+            return None
+        r = dict(r)
+        foto = {"base": r.get("base")} | {campo: r.get(campo) for campo, _, _ in COLUMNAS}
+        foto["_facturada"] = r.get("facturada")
+        return json.dumps({k: v for k, v in foto.items() if v not in (None, "")}, ensure_ascii=False)
+    except Exception:                            # noqa: BLE001 — sin crono (o base vieja): sin foto
+        return None
 
 
 def anotar(accion, quien, rol="analista", transporte=None, patente=None, carga=None, base=None, **detalle):
     """transporte: dict del transporte, o (id, nombre)."""
     tid, tnom = (transporte.get("id"), transporte.get("nombre")) if isinstance(transporte, dict) else (transporte or (None, None))
     fila = (db.ahora_iso(), quien, rol, accion, tid, tnom, patente, carga, base,
-            json.dumps({k: v for k, v in detalle.items() if v not in (None, "")}, ensure_ascii=False) if detalle else None)
+            json.dumps({k: v for k, v in detalle.items() if v not in (None, "")}, ensure_ascii=False) if detalle else None,
+            _foto_carga(carga, base))
     for intento in (1, 2):
         try:
             with closing(db.con()) as c, c:
-                c.execute("""INSERT INTO registro (cuando, quien, rol, accion, transporte_id, transporte, patente, carga, base, detalle)
-                             VALUES (?,?,?,?,?,?,?,?,?,?)""", fila)
+                c.execute("""INSERT INTO registro (cuando, quien, rol, accion, transporte_id, transporte, patente, carga, base, detalle, carga_foto)
+                             VALUES (?,?,?,?,?,?,?,?,?,?,?)""", fila)
             return
         except Exception as e:                   # noqa: BLE001 — el registro nunca frena la operación
-            if intento == 1 and "no such table" in str(e):
+            if intento == 1 and ("no such table" in str(e) or "carga_foto" in str(e)):
                 iniciar()
                 continue
             print(f"[registro] no se pudo anotar {accion}: {e}", flush=True)
@@ -77,6 +101,7 @@ def listar(desde=None, hasta=None, transporte_id=None, accion="", texto="", limi
         filas = [dict(r) for r in c.execute(q, a)]
     for f in filas:
         f["detalle"] = json.loads(f["detalle"]) if f.get("detalle") else {}
+        f["carga_foto"] = json.loads(f["carga_foto"]) if f.get("carga_foto") else None
         f["accion_txt"] = ACCIONES.get(f["accion"], f["accion"])
         f["rol_txt"] = ROLES.get(f["rol"], f["rol"] or "")
     return {"desde": d0, "hasta": d1, "filas": filas}

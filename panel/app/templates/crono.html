@@ -101,6 +101,12 @@
     <div id="i-datos" class="suave" style="display:grid;grid-template-columns:auto 1fr;gap:.15rem .8rem;margin-bottom:.6rem"></div>
     <label>Qué pasó <select id="i-tipo"></select></label>
     <label style="display:block;margin-top:.4rem">Motivo / detalle <textarea id="i-detalle" rows="4" maxlength="2000" style="width:100%" placeholder="Contá qué pasó: horario, con quién hablaste, qué se hizo…"></textarea></label>
+    <fieldset style="margin-top:.5rem;border:1px solid var(--line);border-radius:10px;padding:.4rem .7rem">
+      <legend>¿Solo incidencia o incidencia con bloqueo?</legend>
+      <label style="display:inline-flex;gap:.3rem;margin-right:1rem"><input type="checkbox" id="i-bq-unidad"> ⛔ Bloquear la unidad <span id="i-bq-u-txt" class="suave"></span></label>
+      <label style="display:inline-flex;gap:.3rem"><input type="checkbox" id="i-bq-chofer"> ⛔ Bloquear al chofer <span id="i-bq-c-txt" class="suave"></span></label>
+      <div class="suave" style="font-size:.85rem">Queda como bloqueo manual (origen «incidencia») con este motivo; se levanta desde Consulta.</div>
+    </fieldset>
     <p class="suave" id="i-previas" style="margin:.4rem 0 0"></p>
     <p class="suave" style="margin:.4rem 0 0">Se manda por mail a los <b>administradores</b> y queda en el Registro.</p>
     <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="i-ok" value="ok">✉ Enviar incidencia</button></div>
@@ -276,6 +282,9 @@ async function abrirIncidencia(id) {
     ["Transporte", f.transporte], ["Unidad", eq], ["Chofer", [f.chofer, f.dni && "DNI " + f.dni].filter(Boolean).join(" · ")]];
   $("i-datos").innerHTML = datos.map(([k, v]) => `<span>${esc(k)}</span><b style="color:var(--fg)">${esc(String(v || "").trim() || "—")}</b>`).join("");
   $("i-detalle").value = ""; $("i-previas").textContent = "";
+  $("i-bq-unidad").checked = $("i-bq-chofer").checked = false;
+  $("i-bq-unidad").disabled = !eq; $("i-bq-u-txt").textContent = eq ? `(${eq})` : "(sin unidad)";
+  $("i-bq-chofer").disabled = !f.dni; $("i-bq-c-txt").textContent = f.dni ? `(DNI ${f.dni})` : "(sin chofer)";
   try {
     const d = await api(`/api/crono/${id}/incidencias`);
     $("i-tipo").innerHTML = d.tipos.map((t) => `<option>${esc(t)}</option>`).join("");
@@ -286,11 +295,14 @@ async function abrirIncidencia(id) {
 $("i-ok").onclick = async (e) => {
   e.preventDefault();
   if ($("i-detalle").value.trim().length < 5) { alert("Contá qué pasó (el motivo / detalle)."); return; }
+  const bloquear = [$("i-bq-unidad").checked && "unidad", $("i-bq-chofer").checked && "chofer"].filter(Boolean);
+  if (bloquear.length && !confirm(`Incidencia CON BLOQUEO: se va a bloquear ${bloquear.join(" y ")}. ¿Seguro?`)) return;
   $("i-ok").disabled = true;
   try {
-    const r = await api(`/api/crono/${ACTUAL}/incidencia`, { tipo: $("i-tipo").value, detalle: $("i-detalle").value });
+    const r = await api(`/api/crono/${ACTUAL}/incidencia`, { tipo: $("i-tipo").value, detalle: $("i-detalle").value, bloquear });
     $("d-incid").close();
-    estado(r.incidencia.mail_ok ? `⚠ Incidencia de la carga ${r.incidencia.carga} enviada (${r.incidencia.mail})` : `⚠ Incidencia guardada, pero el mail no salió: ${r.incidencia.mail}`, !r.incidencia.mail_ok);
+    const bq = r.incidencia.bloqueo ? ` · ⛔ bloqueado: ${r.incidencia.bloqueo}` : "";
+    estado(r.incidencia.mail_ok ? `⚠ Incidencia de la carga ${r.incidencia.carga} enviada (${r.incidencia.mail})${bq}` : `⚠ Incidencia guardada${bq}, pero el mail no salió: ${r.incidencia.mail}`, !r.incidencia.mail_ok);
   } catch (er) { alert(er.message); } finally { $("i-ok").disabled = false; }
 };
 

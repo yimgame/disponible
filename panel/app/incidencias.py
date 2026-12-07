@@ -4,7 +4,9 @@ y chofer. Queda guardada y en el Registro.
 """
 from contextlib import closing
 
-from . import crono, db, mail, registro
+import re
+
+from . import crono, db, logica, mail, registro
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS incidencias (
@@ -18,9 +20,12 @@ TIPOS = ["Unidad no se presentó", "Llegó tarde / demora", "Rotura de la unidad
 def iniciar():
     with closing(db.con()) as c, c:
         c.executescript(ESQUEMA)
+        if "bloqueo" not in {r["name"] for r in c.execute("PRAGMA table_info(incidencias)")}:
+            c.execute("ALTER TABLE incidencias ADD COLUMN bloqueo TEXT")     # incidencia con bloqueo: qué se bloqueó
 
 
-def crear(cid, tipo, detalle, usuario, rol, nombre=""):
+def crear(cid, tipo, detalle, usuario, rol, nombre="", bloquear=()):
+    """bloquear: "unidad" (todas las patentes del equipo) y/o "chofer" → bloqueo manual con origen «incidencia»."""
     f = crono.obtener(cid)
     detalle = (detalle or "").strip()
     if len(detalle) < 5:
@@ -30,6 +35,22 @@ def crear(cid, tipo, detalle, usuario, rol, nombre=""):
     fila = {"creado": db.ahora_iso(), "usuario": usuario, "rol": rol, "crono_id": cid, "carga": f["carga"], "base": f["base"],
             "transporte": f.get("transporte") or "", "unidad": unidad, "chofer": f.get("chofer") or "", "dni": f.get("dni") or "",
             "tipo": tipo, "detalle": detalle[:2000]}
+    # incidencia con bloqueo
+    pats = [logica.norm_patente(p) for p in re.split(r"[+/,\s]+", unidad) if p.strip()]
+    pats = [p for p in pats if logica.patente_valida(p)]
+    bloqueados = []
+    if "unidad" in (bloquear or ()):
+        if not pats:
+            raise ValueError("La carga no tiene unidad asignada para bloquear.")
+        bloqueados += [("unidad", p) for p in pats]
+    if "chofer" in (bloquear or ()):
+        if not logica.norm_dni(fila["dni"]):
+            raise ValueError("La carga no tiene chofer (DNI) para bloquear.")
+        bloqueados.append(("chofer", logica.norm_dni(fila["dni"])))
+    motivo_bloq = f"Incidencia carga {f['carga']} ({tipo}): {detalle}"[:300]
+    for t, k in bloqueados:
+        logica.agregar_bloqueo(t, k, motivo_bloq, usuario, origen="incidencia")
+    fila["bloqueo"] = ", ".join(k if t == "unidad" else f"chofer DNI {k}" for t, k in bloqueados) or None
     iniciar()
     with closing(db.con()) as c, c:
         fila["id"] = c.execute(f"INSERT INTO incidencias ({', '.join(fila)}) VALUES ({', '.join('?' * len(fila))})",
@@ -40,18 +61,20 @@ def crear(cid, tipo, detalle, usuario, rol, nombre=""):
              ("Transporte", fila["transporte"]), ("Unidad", unidad), ("Chofer", " · DNI ".join(x for x in (fila["chofer"], fila["dni"]) if x))]
     tabla = "".join(f'<tr><td style="padding:3px 12px 3px 0;color:#555;vertical-align:top">{e(k)}</td><td><b>{e(str(v or "—"))}</b></td></tr>' for k, v in filas)
     cuerpo = f"""<div style="font-family:Arial,sans-serif;font-size:14px">
-<p><b>{e(nombre or usuario)}</b> informó una incidencia: <b style="color:#b3261e">{e(tipo)}</b></p>
+<p><b>{e(nombre or usuario)}</b> informó una incidencia{' <b style="color:#b3261e">CON BLOQUEO</b>' if fila['bloqueo'] else ''}: <b style="color:#b3261e">{e(tipo)}</b></p>
+{f'<p style="color:#b3261e"><b>⛔ Se bloqueó: {e(fila["bloqueo"])}</b></p>' if fila['bloqueo'] else ''}
 <table style="border-collapse:collapse">{tabla}</table>
 <h3 style="margin:14px 0 4px;font-size:15px">Detalle</h3><p style="white-space:pre-wrap;margin:0">{e(fila['detalle'])}</p></div>"""
-    texto = f"Incidencia: {tipo}\n" + "\n".join(f"{k}: {v or '—'}" for k, v in filas) + f"\n\nDetalle:\n{fila['detalle']}\n\nInformó: {nombre or usuario}"
+    texto = (f"Incidencia{' CON BLOQUEO' if fila['bloqueo'] else ''}: {tipo}\n" + (f"Se bloqueó: {fila['bloqueo']}\n" if fila["bloqueo"] else "")
+             + "\n".join(f"{k}: {v or '—'}" for k, v in filas) + f"\n\nDetalle:\n{fila['detalle']}\n\nInformó: {nombre or usuario}")
     para = mail.admins()
-    err = mail.enviar(para, f"Incidencia carga {f['carga']} ({f['base']}): {tipo}", cuerpo, texto) if para else \
+    err = mail.enviar(para, f"Incidencia{' con bloqueo' if fila['bloqueo'] else ''} carga {f['carga']} ({f['base']}): {tipo}", cuerpo, texto) if para else \
         "No hay administradores con mail (⚙ → Usuarios)."
     estado_mail = err or f"enviado a {', '.join(para)}"
     with closing(db.con()) as c, c:
         c.execute("UPDATE incidencias SET mail=? WHERE id=?", (estado_mail[:300], fila["id"]))
     registro.anotar("incidencia", usuario, rol, (f.get("transporte_id"), f.get("transporte")), patente=unidad or None,
-                    carga=f["carga"], base=f["base"], tipo=tipo, motivo=fila["detalle"][:300], mail=estado_mail[:200])
+                    carga=f["carga"], base=f["base"], tipo=tipo, motivo=fila["detalle"][:300], bloqueo=fila["bloqueo"], mail=estado_mail[:200])
     return {**fila, "mail": estado_mail, "mail_ok": not err}
 
 

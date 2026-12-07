@@ -487,11 +487,12 @@ def api_crono_para_unidad(req: Request, patente: str, base: str = "", fecha: str
         return _err(e)
 
 
-@app.get(PREFIJO + "/registro", response_class=HTMLResponse)
+@app.get(PREFIJO + "/registro", response_class=HTMLResponse)  # (incluye la foto de la carga del crono)
 def registro_pagina(req: Request):
     u = _requiere(req)
     return plantillas.TemplateResponse(req, "registro.html", {"u": u, "hoy": db.hoy(), "acciones": registro.ACCIONES,
-                                                              "transportes": logica.transportes()})
+                                                              "transportes": logica.transportes(),
+                                                              "columnas": [{"campo": c, "titulo": t} for c, t, _ in crono.COLUMNAS]})
 
 
 @app.get(PREFIJO + "/api/registro")
@@ -530,7 +531,8 @@ async def api_crono_accion(req: Request, cid: int, accion: str):
             return {"ok": True, "fila": crono.editar(cid, b.get("campos") or {}, u["usuario"])}
         if accion == "incidencia":                 # analista / JRT: incidencia de la carga → mail a los admin
             try:
-                return {"ok": True, "incidencia": incidencias.crear(cid, b.get("tipo"), b.get("detalle"), u["usuario"], u["rol"], u.get("nombre") or "")}
+                return {"ok": True, "incidencia": incidencias.crear(cid, b.get("tipo"), b.get("detalle"), u["usuario"], u["rol"], u.get("nombre") or "",
+                                                                     [x for x in (b.get("bloquear") or []) if x in ("unidad", "chofer")])}
             except ValueError as e:
                 return _err(e)
         if accion == "transporte":                 # el analista le da la carga a un transporte (o se la saca)
