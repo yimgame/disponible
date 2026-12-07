@@ -14,18 +14,20 @@
   <nav>
     <a href="{{ P }}/">Panel</a>
     <a href="{{ P }}/crono">📋 Crono</a>
+    {% if 'gestion' in u.puede %}<a href="{{ P }}/liberaciones" title="Solicitudes de desbloqueo">🔓 Liberaciones</a>{% endif %}
     <a href="{{ P }}/registro" title="Quién hizo qué y cuándo">🕘 Registro</a>
     <a href="{{ P }}/analisis">Análisis</a>
     <a href="{{ P }}/transportes">Transportes y bases</a>
     <a href="{{ P }}/consulta">Consulta</a>
     <a href="{{ P }}/ayuda" title="Cómo hacer cada cosa">❓ Ayuda</a>
     <details class="menu-usuario" id="menu-usuario">
-      <summary>⚙ {{ u.nombre or u.usuario }} ▾</summary>
+      <summary>⚙ {{ u.nombre or u.usuario }} <span class="suave">· {{ u.rol_nombre }}</span> ▾</summary>
       <div class="menu-desplegable">
         {% if 'gestion' in u.puede %}
         <span class="menu-titulo">Configuración</span>
         <a href="{{ P }}/gcg">🔑 GCG (API key y documentos críticos)</a>
         <a href="{{ P }}/importar">📥 Importar</a>
+        <a href="{{ P }}/mail">✉ Mail (SMTP y avisos al JRT)</a>
         {% endif %}
         {% if 'usuarios' in u.puede %}
         <a href="{{ P }}/usuarios">👥 Usuarios</a>

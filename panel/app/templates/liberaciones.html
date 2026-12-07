@@ -1,0 +1,119 @@
+{% extends "base.html" %}
+{% block titulo %}Liberaciones · Disponible{% endblock %}
+{% block contenido %}
+  <header class="cabecera-panel">
+    <div><h1>🔓 Liberaciones — solicitudes de desbloqueo</h1>
+    <p class="sub">Cada unidad que un transporte pone disponible <b>con bloqueo</b> (de la unidad o del chofer) aparece acá, con la foto de ese
+      momento: motivo y documentos de GCG. {% if puede_aprobar %}Como <b>JRT</b> podés aprobar o rechazar.{% else %}El analista <b>solicita</b> la
+      liberación (o la comparte por mail / WhatsApp); la aprueba el JRT.{% endif %}
+      {% if not mail_activo %}<br><span class="chip warn">El aviso por mail al JRT todavía no está configurado (⚙ → ✉ Mail).</span>{% endif %}
+      <span id="estado"></span></p></div>
+  </header>
+  <section class="card">
+    <div class="filtros">
+      <label for="f-est">Estado <select id="f-est"><option value="abiertas">Abiertas (pendientes y solicitadas)</option><option value="">Todas</option>
+        {% for k, v in estados.items() %}<option value="{{ k }}">{{ v }}</option>{% endfor %}</select></label>
+      <label for="desde">Desde <input type="date" id="desde"></label>
+      <label for="hasta">Hasta <input type="date" id="hasta"></label>
+      <label for="f-txt">Patente, transporte o chofer <input id="f-txt" type="search" size="22"></label>
+      <button type="button" class="pri" id="btn-ver">Ver</button>
+    </div>
+    <div class="kpis" id="kpis"></div>
+  </section>
+  <div id="lista"></div>
+<style>
+.lib { display: grid; gap: .5rem; border-left: 5px solid var(--warn); }
+.lib.e-solicitada { border-left-color: #3b82f6; } .lib.e-aprobada, .lib.e-sin_bloqueo { border-left-color: var(--ok); opacity: .85; } .lib.e-rechazada { border-left-color: var(--bad); opacity: .85; }
+.lib .t { display: flex; flex-wrap: wrap; gap: .4rem 1rem; align-items: baseline; justify-content: space-between; }
+.lib .t h3 { margin: 0; font-size: 1.05rem; } .lib .pat { font-family: var(--mono); font-weight: 800; color: var(--bad); }
+.lib .motivo { color: var(--bad); font-weight: 700; margin: 0; }
+.lib .docs { display: grid; grid-template-columns: repeat(auto-fill, minmax(18rem, 1fr)); gap: .4rem 1rem; font-size: .88rem; }
+.lib .docs ul { margin: .1rem 0 0; padding-left: 1.1rem; } .lib .docs b { display: block; }
+.lib .bots { display: flex; flex-wrap: wrap; gap: .4rem; align-items: center; }
+.lib .bots input { flex: 1 1 14rem; }
+.lib .quien { color: var(--muted); font-size: .85rem; }
+.kpis { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
+.lib.foco { box-shadow: 0 0 0 2px var(--ok); }
+</style>
+<script>const P = "{{ P }}", HOY = "{{ hoy }}", APRUEBA = {{ 'true' if puede_aprobar else 'false' }}, JRT = {{ jrt | tojson }}, ESTADOS = {{ estados | tojson }};</script>
+{% raw %}
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
+const EST = { vencido: "vencido", falta: "falta cargar", "por vencer": "por vencer" };
+const dmy = (f) => f ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : "";
+let FILAS = [];
+const q0 = new URLSearchParams(location.search), ID = q0.get("id");
+$("desde").value = restar(HOY, 29); $("hasta").value = HOY;
+["f-est"].forEach((id) => $(id).onchange = ver);
+$("f-txt").onkeydown = (e) => { if (e.key === "Enter") ver(); };
+$("btn-ver").onclick = () => { history.replaceState(null, "", location.pathname); ver(true); };
+function docs(g) {
+  if (!g) return '<span class="quien">sin detalle de GCG</span>';
+  const bloque = (titulo, x) => { const p = x.pendientes || [];
+    return `<div><b>${titulo}</b><span class="quien">${esc(x.texto || "")}</span>${p.length ? "<ul>" + p.map((d) => `<li>${esc(d.documento)} — <b style="display:inline">${EST[d.estado] || esc(d.estado)}</b>${d.fecha ? " (" + dmy(d.fecha) + ")" : ""}${d.critico ? " · crítico" : ""}</li>`).join("") + "</ul>" : ""}</div>`; };
+  return (g.unidades || []).map((u) => bloque(`${esc(u.rol || "Unidad")} ${esc(u.patente)}`, u)).join("") + (g.chofer ? bloque("Chofer", g.chofer) : "");
+}
+function tarjeta(f) {
+  const abierta = ["pendiente", "solicitada"].includes(f.estado);
+  const cuando = (x) => x ? x.slice(8, 10) + "/" + x.slice(5, 7) + " " + x.slice(11, 16) : "";
+  return `<section class="card lib e-${esc(f.estado)} ${ID && String(f.id) === ID ? "foco" : ""}" data-id="${f.id}">
+    <div class="t"><h3>#${f.id} · ${esc(f.transporte || "")} · <span class="pat">${esc(f.patentes || "")}</span></h3>
+      <span><span class="chip ${f.estado === "aprobada" || f.estado === "sin_bloqueo" ? "ok" : f.estado === "rechazada" ? "bad" : "warn"}">${esc(f.estado_txt)}</span>
+      <span class="quien">puesta disponible ${cuando(f.creado)}</span></span></div>
+    ${f.chofer_dni ? `<div>👤 ${esc(f.chofer_nombre || "")} <span class="quien">DNI ${esc(f.chofer_dni)}</span></div>` : ""}
+    <p class="motivo">⛔ ${esc(f.motivo || "bloqueada")}</p>
+    <div class="docs">${docs(f.gcg)}</div>
+    <div class="quien">${f.solicitada_por ? `Solicitada por <b>${esc(f.solicitada_por)}</b> el ${cuando(f.solicitada_en)}. ` : ""}${f.resuelta_por ? `${f.estado === "aprobada" ? "Aprobada" : f.estado === "rechazada" ? "Rechazada" : "Cerrada"} por <b>${esc(f.resuelta_por)}</b> el ${cuando(f.resuelta_en)}. ` : ""}${f.nota ? "Nota: " + esc(f.nota) + ". " : ""}${f.mail ? "✉ " + esc(f.mail) : ""}</div>
+    <div class="bots">
+      ${abierta ? `<input type="text" maxlength="300" placeholder="Nota (opcional)" data-nota="${f.id}">` : ""}
+      ${abierta && f.estado === "pendiente" ? `<button type="button" class="pri" data-acc="solicitar">🙋 Solicitar liberación</button>` : ""}
+      ${abierta && APRUEBA ? `<button type="button" class="pri" data-acc="aprobar">✔ Aprobar</button><button type="button" class="mal" data-acc="rechazar">✖ Rechazar</button>` : ""}
+      <button type="button" data-compartir="mail">✉ Mail</button>
+      <button type="button" data-compartir="wa">💬 WhatsApp</button>
+      <button type="button" data-compartir="copiar">📋 Copiar</button>
+    </div></section>`;
+}
+async function ver(sinId) {
+  $("estado").textContent = "cargando…";
+  const q = (ID && !sinId) ? new URLSearchParams({ id: ID })
+    : new URLSearchParams({ estado: $("f-est").value, desde: $("desde").value, hasta: $("hasta").value, texto: $("f-txt").value });
+  const r = await fetch(P + "/api/liberaciones?" + q, { credentials: "same-origin" }); const d = await r.json();
+  if (!r.ok || !d.ok) { $("estado").textContent = d.error || "error"; return; }
+  FILAS = d.filas;
+  $("kpis").innerHTML = Object.entries(ESTADOS).map(([k, v]) => `<span class="chip ${k === "pendiente" ? "warn" : k === "rechazada" ? "bad" : k === "solicitada" ? "" : "ok"}">${esc(v)}: ${d.cuenta[k] || 0}</span>`).join("");
+  $("lista").innerHTML = FILAS.map(tarjeta).join("") || '<section class="card"><p class="vacio">No hay solicitudes con ese filtro.</p></section>';
+  $("estado").textContent = ID && !sinId ? "(mostrando la solicitud del link · «Ver» para la lista)" : `${FILAS.length} solicitud(es)`;
+  if (ID && !sinId) document.querySelector(".lib.foco")?.scrollIntoView({ block: "center" });
+}
+function copiar(txt) {
+  const ok = () => alert("📋 Copiado");
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(txt).then(ok);
+  const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); ok();
+}
+$("lista").onclick = async (e) => {
+  const b = e.target.closest("button"); if (!b) return;
+  const card = b.closest(".lib"), f = FILAS.find((x) => String(x.id) === card.dataset.id);
+  if (b.dataset.compartir === "mail") {
+    location.href = `mailto:${encodeURIComponent(JRT.join(","))}?subject=${encodeURIComponent("Solicitud de desbloqueo: " + f.patentes + " (" + f.transporte + ")")}&body=${encodeURIComponent(f.texto)}`;
+  } else if (b.dataset.compartir === "wa") {
+    window.open("https://wa.me/?text=" + encodeURIComponent(f.texto), "_blank", "noopener");
+  } else if (b.dataset.compartir === "copiar") {
+    copiar(f.texto);
+  } else if (b.dataset.acc) {
+    const nota = (card.querySelector("[data-nota]") || {}).value || "";
+    if (b.dataset.acc !== "solicitar" && !confirm(`¿${b.dataset.acc === "aprobar" ? "Aprobar" : "Rechazar"} el desbloqueo de ${f.patentes}?`)) return;
+    b.disabled = true;
+    try {
+      const r = await fetch(`${P}/api/liberaciones/${f.id}/${b.dataset.acc}`, { method: "POST", credentials: "same-origin",
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nota }) });
+      const d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.error || d.detail || "No se pudo");
+      ver(true);
+    } catch (er) { alert(er.message); b.disabled = false; }
+  }
+};
+ver();
+</script>
+{% endraw %}
+{% endblock %}

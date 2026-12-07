@@ -138,6 +138,7 @@
     <h2>Tus cargas asignadas</h2>
     <p class="vacio" id="crono-sub">Cargando…</p>
     <div id="crono-lista"></div>
+    <button type="button" class="accion" id="b-excel-crono" hidden>⬇ Bajar Excel (todas tus cargas)</button>
   </section>
 
   <section class="card" id="choferes">
@@ -422,7 +423,7 @@ $('lista').addEventListener('click', async e => {
 $('eta').min = ahoraLocal(-24 * 60); $('eta').value = ahoraLocal(60);
 
 // ---------------------------------------------------------------- pestaña Crono: solo las cargas de este transporte
-let CRONO = [];
+let CRONO = [], COLS_CRONO = [];
 const dmy = (iso) => iso ? iso.split('-').reverse().join('/') : '';
 // refrigerada si dice CAMARA al menos una vez (aunque también diga NOCAMA); seca solo con NOCAMA / NOCAMARA
 const esRefri = (t) => String(t || '').toUpperCase().replace(/NO[\s._-]*CAMA/g, 'NOCAMA').split(/[^A-Z]+/).some((p) => ['CAMARA', 'CAMA', 'REFRI', 'REFRIGERADO', 'REFRIGERADA', 'FRIO'].includes(p));
@@ -439,9 +440,10 @@ async function cargarCrono() {
   try {
     const r = await fetch(API + '/crono'); const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || d.detail || 'No se pudo leer el crono');
-    CRONO = d.filas;
+    CRONO = d.filas; COLS_CRONO = d.columnas || [];
     const n = CRONO.filter((f) => !f.facturada).length;
     $('n-crono').textContent = n; $('n-crono').hidden = !n;
+    $('b-excel-crono').hidden = !CRONO.length;
     $('crono-sub').textContent = CRONO.length ? `${CRONO.length} carga(s) de los últimos días y las próximas. Lo que cambie tu analista se ve acá.`
       : 'Todavía no tenés cargas asignadas. Cuando tu analista te asigne una, aparece acá.';
     let dia = '';
@@ -478,6 +480,10 @@ async function postCrono(cid, accion, cuerpo) {
   if (!r.ok || d.ok === false) throw new Error(d.error || d.detail || 'No se pudo');
   return d;
 }
+// avisos de la unidad + sus bloqueos (unidad X bloqueada / chofer bloqueado), para mostrar y confirmar
+const avisosU = (u) => [...(u.avisos || []), ...Object.entries((u.bloqueos || {}).unidades || {}).map(([p, m]) => ({ nivel: 'mal', texto: `⛔ ${p} bloqueada: ${m.join(' · ').replace(/^unidad bloqueada:?\s*/i, '')}` })),
+  ...(((u.bloqueos || {}).chofer || []).length ? [{ nivel: 'mal', texto: '⛔ Chofer bloqueado: ' + u.bloqueos.chofer.join(' · ').replace(/^chofer bloqueado:?\s*/i, '') }] : [])];
+const patsU = (u) => [u.patente, u.patente2, u.patente3].filter(Boolean).map(p => ((u.bloqueos || {}).unidades || {})[p] ? `<span style="color:var(--bad)">${esc(p)}</span>` : esc(p)).join(' + ');
 function confirmarAvisos(avisos) { return !avisos.length || confirm('Ojo:\n- ' + avisos.map(a => a.texto).join('\n- ') + '\n\n¿Asignar igual?'); }
 $('crono-lista').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
@@ -489,14 +495,14 @@ $('crono-lista').addEventListener('click', async (e) => {
       const r = await fetch(`${API}/crono/${b.dataset.unidadPara}/unidades`); const d = await r.json();
       if (!r.ok || d.ok === false) throw new Error(d.error || 'No se pudo');
       caja.innerHTML = d.unidades.length ? d.unidades.map(u => `<button type="button" class="op ${u.nivel}" data-asignar-carga="${b.dataset.unidadPara}" data-patente="${esc(u.patente)}">
-          <b>${esc([u.patente, u.patente2, u.patente3].filter(Boolean).join(' + '))}</b> · ${u.tipo === 'refri' ? '❄ refri' : 'seco'} · ${u.pallets} pl ${u.chofer_dni ? '· 👤 ' + esc(u.chofer_nombre || u.chofer_dni) : ''} — ${NIV[u.nivel]}
-          ${u.avisos.map(a => `<small class="${a.nivel}">${esc(a.texto)}</small>`).join('')}</button>`).join('')
+          <b>${patsU(u)}</b> · ${u.tipo === 'refri' ? '❄ refri' : 'seco'} · ${u.pallets} pl ${u.chofer_dni ? '· 👤 ' + esc(u.chofer_nombre || u.chofer_dni) : ''} — ${NIV[u.nivel]}
+          ${avisosU(u).map(a => `<small class="${a.nivel}">${esc(a.texto)}</small>`).join('')}</button>`).join('')
         : '<small>No tenés unidades disponibles hoy. Ponelas en la pestaña Disponible.</small>';
       caja._unidades = d.unidades;
     } catch (er) { caja.innerHTML = `<small class="mal">${esc(er.message)}</small>`; }
   } else if (b.dataset.asignarCarga) {
     const caja = b.closest('.eleg'), u = (caja._unidades || []).find(x => x.patente === b.dataset.patente);
-    if (u && !confirmarAvisos(u.avisos)) return;
+    if (u && !confirmarAvisos(avisosU(u))) return;
     try { await postCrono(b.dataset.asignarCarga, 'asignar', { patente: b.dataset.patente }); aviso(`✔ ${b.dataset.patente} asignada a la carga`, true); cargar(); cargarCrono(); }
     catch (er) { aviso(er.message, false); }
   } else if (b.dataset.editar) {
@@ -509,6 +515,18 @@ $('crono-lista').addEventListener('click', async (e) => {
     window.open(`https://wa.me/${tel}?text=${encodeURIComponent(textoCarga(f))}`, '_blank', 'noopener');
   }
 });
+// ---- Excel con tus cargas (mismas columnas que el crono del analista); la librería se baja recién al usarla
+$('b-excel-crono').onclick = async () => {
+  try {
+    if (!window.XLSX) await new Promise((ok, mal) => { const sc = document.createElement('script');
+      sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js'; sc.onload = ok; sc.onerror = () => mal(new Error('No se pudo bajar el generador de Excel')); document.head.appendChild(sc); });
+    const cols = [{ campo: 'base', titulo: 'BASE' }, ...COLS_CRONO];
+    const ws = XLSX.utils.aoa_to_sheet([cols.map(c => c.titulo), ...CRONO.map(f => cols.map(c => f[c.campo] ?? ''))]);
+    ws['!cols'] = cols.map(c => ({ wch: c.campo === 'cliente' ? 60 : Math.max(8, c.titulo.length + 2) }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Mis cargas');
+    XLSX.writeFile(wb, `mis-cargas-${new Date().toISOString().slice(0, 10)}.xlsx`);
+  } catch (e) { aviso(e.message, false); }
+};
 // ---- texto de la carga (para el chofer): copiar o mandar por WhatsApp
 function textoCarga(f) {
   const eq = [f.tractor, f.semi].filter(Boolean).join(' + ');
@@ -558,8 +576,8 @@ document.querySelector('.opciones').addEventListener('click', async (e) => {
     if (!r.ok || d.ok === false) throw new Error(d.error || 'No se pudo');
     caja._unidades = d.unidades;
     caja.innerHTML = d.unidades.length ? '<small>Elegí la unidad nueva:</small>' + d.unidades.map(u => `<button type="button" class="op ${u.nivel}" data-nueva="${esc(u.patente)}">
-        <b>${esc([u.patente, u.patente2, u.patente3].filter(Boolean).join(' + '))}</b> · ${u.tipo === 'refri' ? '❄ refri' : 'seco'} · ${u.pallets} pl ${u.chofer_dni ? '· 👤 ' + esc(u.chofer_nombre || u.chofer_dni) : ''} — ${NIV[u.nivel]}
-        ${u.avisos.map(a => `<small class="${a.nivel}">${esc(a.texto)}</small>`).join('')}</button>`).join('')
+        <b>${patsU(u)}</b> · ${u.tipo === 'refri' ? '❄ refri' : 'seco'} · ${u.pallets} pl ${u.chofer_dni ? '· 👤 ' + esc(u.chofer_nombre || u.chofer_dni) : ''} — ${NIV[u.nivel]}
+        ${avisosU(u).map(a => `<small class="${a.nivel}">${esc(a.texto)}</small>`).join('')}</button>`).join('')
       : '<small>No tenés otras unidades disponibles. Ponelas en la pestaña Disponible.</small>';
   } catch (er) { caja.innerHTML = `<small class="mal">${esc(er.message)}</small>`; }
 });
@@ -572,7 +590,7 @@ $('ed-unidades').addEventListener('click', (e) => {
 $('ed-cancelar').onclick = () => $('dlg-editar').close();
 $('ed-ok').onclick = async () => {
   const { f, op, patente } = ED; if (!f || !op) return;
-  if (op === 'reasignar') { const u = ($('ed-unidades')._unidades || []).find(x => x.patente === patente); if (u && !confirmarAvisos(u.avisos)) return; }
+  if (op === 'reasignar') { const u = ($('ed-unidades')._unidades || []).find(x => x.patente === patente); if (u && !confirmarAvisos(avisosU(u))) return; }
   $('ed-ok').disabled = true;
   try {
     await postCrono(f.id, op, { patente, motivo: $('ed-motivo').value.trim() });

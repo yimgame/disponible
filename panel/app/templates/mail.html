@@ -1,0 +1,49 @@
+{% extends "base.html" %}
+{% block titulo %}Mail · Disponible{% endblock %}
+{% block contenido %}
+<header><h1>✉ Mail</h1>
+  <p class="sub">Con qué cuenta manda mails el Disponible: el <b>aviso al JRT</b> cuando un transporte pone disponible una unidad con bloqueo
+    (con el link a Liberaciones) y el <b>crono a cada transporte</b> (botón ✉ en el Crono, al mail del maestro de proveedores).</p></header>
+{% if msg %}<p class="aviso">✔ {{ msg }}</p>{% endif %}
+{% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+<section class="card">
+  <h2>Estado</h2>
+  <p>{% if c.activo %}<span class="chip ok">✔ Configurado</span> manda como <code>{{ c.mail_de }}</code> por <code>{{ c.mail_host }}:{{ c.mail_puerto }}</code>
+     {% else %}<span class="chip na">Sin configurar</span> <span class="suave">no se manda ningún mail; todo lo demás funciona igual.</span>{% endif %}</p>
+  <p>Avisos al JRT: {% if c.mail_jrt %}<b>{{ c.mail_jrt }}</b>{% else %}<span class="suave">sin destinatarios</span>{% endif %}</p>
+</section>
+
+{% if admin %}
+<section class="card">
+  <h2>Cuenta de envío (SMTP)</h2>
+  <form method="post" class="filtros" autocomplete="off">
+    <label>Servidor SMTP <input name="mail_host" value="{{ c.mail_host }}" placeholder="smtp.office365.com / smtp.gmail.com"></label>
+    <label>Puerto <input name="mail_puerto" value="{{ c.mail_puerto }}" size="5" inputmode="numeric"></label>
+    <label>Seguridad <select name="mail_seguridad">
+      <option value="starttls" {{ 'selected' if c.mail_seguridad == 'starttls' }}>STARTTLS (587)</option>
+      <option value="ssl" {{ 'selected' if c.mail_seguridad == 'ssl' }}>SSL (465)</option>
+      <option value="ninguna" {{ 'selected' if c.mail_seguridad == 'ninguna' }}>Ninguna (25, red interna)</option></select></label>
+    <label>Usuario <input name="mail_usuario" value="{{ c.mail_usuario }}" autocomplete="off" spellcheck="false"></label>
+    <label>Contraseña {% if c.clave_cargada %}<span class="suave">(cargada{% if clave_info.actualizado %} el {{ clave_info.actualizado[:10] }}{% endif %}; dejala vacía para no cambiarla)</span>{% endif %}
+      <input name="mail_clave" type="password" autocomplete="new-password" placeholder="{{ 'Pegá una nueva para reemplazarla' if c.clave_cargada else 'contraseña o clave de aplicación' }}"></label>
+    <label>Remitente (mail) <input name="mail_de" value="{{ c.mail_de }}" placeholder="disponible@empresa.com"></label>
+    <label>Remitente (nombre) <input name="mail_de_nombre" value="{{ c.mail_de_nombre }}" placeholder="Disponible de unidades"></label>
+    <label style="flex:1 1 24rem">Mails del JRT <span class="suave">(separados por coma; reciben el aviso de disponible con bloqueo)</span>
+      <input name="mail_jrt" value="{{ c.mail_jrt }}" placeholder="jrt@empresa.com, otro@empresa.com"></label>
+    <label style="flex:1 1 24rem">Dirección pública del panel <span class="suave">(para el link del mail, sin /panel)</span>
+      <input name="url_publica" value="{{ c.url_publica }}" placeholder="https://disponible.cherin.com.ar"></label>
+    {% if c.clave_cargada %}<label><input type="checkbox" name="borrar_clave" value="1"> Borrar la contraseña guardada</label>{% endif %}
+    <button class="pri">Guardar</button>
+  </form>
+  <p class="suave">La contraseña se guarda <b>cifrada</b> en la base y nunca se muestra. Con Office 365 / Gmail con doble factor hace falta una
+    <b>clave de aplicación</b>.</p>
+</section>
+<section class="card">
+  <h2>Probar</h2>
+  <form method="post" class="filtros"><input type="hidden" name="accion" value="probar">
+    <label>Mandar a <input name="para" placeholder="{{ c.mail_de or 'tu@mail.com' }}"></label>
+    <button class="pri" {{ '' if c.activo else 'disabled' }}>Mandar mail de prueba</button></form>
+</section>
+{% else %}<section class="card"><p class="vacio">La cuenta de mail la configura un administrador.</p></section>{% endif %}
+{% endblock %}

@@ -17,7 +17,7 @@
         <td>{{ x.usuario }}</td><td>{{ x.nombre or '' }}</td>
         <td>{% if x.usuario != u.usuario %}
           <form method="post" class="fila-rol"><input type="hidden" name="accion" value="rol"><input type="hidden" name="usuario" value="{{ x.usuario }}">
-            <select name="rol">{% for k, v in roles.items() %}<option value="{{ k }}" {{ 'selected' if (x.rol or 'consulta') == k }}>{{ v }}</option>{% endfor %}</select>
+            <select name="rol">{% for k, v in roles.items() %}<option value="{{ k }}" {{ 'selected' if (x.rol or 'analista') == k }}>{{ v }}</option>{% endfor %}</select>
             <button class="chico">Cambiar</button></form>
           {% else %}{{ roles[x.rol] if x.rol else 'Administrador' }}{% endif %}</td>
         <td>{{ 'Activo' if x.activo else 'Desactivado' }}</td><td>{{ x.ultimo_ingreso or '—' }}</td>
@@ -40,8 +40,8 @@
     <label>Usuario<input name="usuario" placeholder="ej. mgomez" autocapitalize="none" required></label>
     <label>Nombre<input name="nombre" placeholder="María Gómez"></label>
     <label>Rol<select name="rol">
-      <option value="operador">Operador (asigna unidades, transportes, bases, importa)</option>
-      <option value="consulta">Consulta (solo mira)</option>
+      <option value="analista">Analista (todo lo operativo; en Liberaciones solicita)</option>
+      <option value="jrt">JRT (como analista + aprueba los desbloqueos)</option>
       <option value="admin">Administrador (todo, también usuarios)</option></select></label>
     <label id="nuevo-t" hidden>Transporte<select name="transporte_id"><option value="">—</option>
       {% for t in transportes %}<option value="{{ t.id }}">{{ t.nombre }}</option>{% endfor %}</select></label>

@@ -537,6 +537,9 @@ def registrar_movimiento(t, b, informante="link"):
     if bloq:
         webhooks.enviar("alerta_bloqueo", {"transporte": t["nombre"], "patente": patente, "patentes": patentes, "chofer_dni": dni,
                                            "motivos": bloq, "movimiento_id": fila["id"]})
+        if accion == "agrega":
+            from . import liberaciones           # solicitud de desbloqueo + mail al JRT
+            liberaciones.detectar(fila)
     return fila, al
 
 
@@ -599,6 +602,8 @@ def reconsultar_gcg(mov_id, transporte_id=None, por=""):
     res = {"movimiento_id": mov_id, "patente": m["patente"], "patentes": [p for p, _ in eq], "transporte": m["transporte"], "gcg": det,
            "bloqueado": 1 if bloq else 0, "se_desbloqueo": bool(antes and not bloq), "alertas": al, "por": por}
     webhooks.enviar("gcg_reconsulta", res)
+    from . import liberaciones
+    liberaciones.al_reconsultar(mov_id, bool(bloq))
     quien = {"transporte": f"Coordinador {m['transporte']}", "agente": "Agente (API)"}.get(por, por)
     registro.anotar("reconsulto_gcg", quien, por if por in ("transporte", "agente") else "analista",
                     (m["transporte_id"], m["transporte"]), patente=" + ".join(p for p, _ in eq),

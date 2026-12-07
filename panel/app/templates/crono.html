@@ -54,6 +54,8 @@
       <button type="button" data-lote="facturada">🟦 Marcar facturadas</button>
       <button type="button" data-lote="no_facturada">Quitar facturada</button>
       <button type="button" id="b-copiar">📋 Copiar (para mail / Excel)</button>
+      <button type="button" id="b-excel" title="Baja lo que ves (o lo seleccionado) como .xlsx">⬇ Excel</button>
+      <button type="button" id="b-mail-tte" title="Elegí un transporte en el filtro: le manda todas sus cargas del rango al mail del maestro">✉ Mail al transporte</button>
       <button type="button" class="mal" data-lote="borrar">🗑 Borrar</button>
     </div>
     <div class="tabla crono-tabla"><table id="t-crono">
@@ -113,7 +115,8 @@ tr.sin-asignar td.tte { color: var(--bad); font-weight: 700; }
 td.tte .chip { font-size: .72rem; }
 .acc-fila { display: flex; gap: .25rem; } .acc-fila button { padding: .15rem .45rem; font-size: .78rem; }
 #d-asignar { width: min(64rem, calc(100vw - 32px)); } #a-lista td:first-child { min-width: 15rem; } #a-lista td:last-child { white-space: nowrap; }
-#a-lista tr.nivel-mal td { opacity: .65; } #a-lista small { display: block; font-weight: 600; }
+#a-lista .pat-bloq { color: var(--bad); font-weight: 800; }
+#a-lista tr.nivel-mal td { opacity: .8; } #a-lista small { display: block; font-weight: 600; }
 #a-lista small.mal { color: var(--bad); } #a-lista small.ineficiente { color: var(--warn); } #a-lista small.dni { color: var(--muted); font-weight: 400; }
 #a-lista .chip { margin-left: .2rem; }
 #e-campos label { flex: 1 1 11rem; }
@@ -226,6 +229,31 @@ $("b-copiar").onclick = () => {
   copiar(tsv).then(() => estado(`📋 ${filas.length} carga(s) copiadas: pegalas en el mail o en el Excel`));
 };
 
+// Excel: lo que se ve (o lo seleccionado), con las mismas columnas del crono
+$("b-excel").onclick = () => {
+  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : FILAS;
+  const cols = [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
+  const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.titulo), ...filas.map((f) => cols.map((c) => f[c.campo] ?? ""))]);
+  ws["!cols"] = cols.map((c) => ({ wch: c.campo === "cliente" ? 60 : Math.max(8, c.titulo.length + 2) }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Crono");
+  XLSX.writeFile(wb, `crono-${$("f-base").value}-${$("desde").value}-a-${$("hasta").value}.xlsx`);
+  estado(`⬇ ${filas.length} carga(s) en Excel`);
+};
+// Mail al transporte elegido en el filtro: todas sus cargas del rango, al mail del maestro de proveedores
+$("b-mail-tte").onclick = async () => {
+  const tid = $("f-tte").value;
+  if (!tid) return alert("Elegí primero el transporte en el filtro «Transporte».");
+  try {
+    const d = await (await fetch(`${P}/api/crono/mail-transporte?transporte_id=${tid}`, { credentials: "same-origin" })).json();
+    if (!d.ok) throw new Error(d.error);
+    if (!d.mail_activo) throw new Error("El mail no está configurado (⚙ → ✉ Mail).");
+    const para = prompt(`Mandar a ${d.transporte} todas sus cargas de ${$("f-base").value} del ${$("desde").value} al ${$("hasta").value}.\n\nMail (del maestro de proveedores; podés cambiarlo):`, d.para.join(", "));
+    if (para === null) return;
+    const r = await api("/api/crono/mail-transporte", { transporte_id: tid, base: $("f-base").value, desde: $("desde").value, hasta: $("hasta").value, para });
+    estado("✉ " + r.mensaje);
+  } catch (er) { alert(er.message); }
+};
+
 // ------------------------------------------------------------------ asignar / quitar / editar
 let CAND = [];
 $("t-crono").addEventListener("click", async (e) => {
@@ -255,13 +283,20 @@ async function abrirAsignar(id) {
     $("a-buscar").value = ""; listarCand(); $("d-asignar").showModal(); $("a-buscar").focus();
   } catch (e) { alert(e.message); }
 }
+const fcTransporte = () => (FILAS.find((x) => x.id === ACTUAL) || {}).transporte_id || null;
 function listarCand() {
   const q = $("a-buscar").value.trim().toLowerCase();
   const v = CAND.filter((u) => !q || [u.transporte, u.patente, u.patente2, u.patente3, u.chofer_nombre, u.chofer_dni].join(" ").toLowerCase().includes(q));
-  $("a-lista").innerHTML = v.map((u, i) => `<tr class="nivel-${u.nivel}"><td>${esc(u.transporte)}${u.del_transporte ? ' <span class="chip ok" title="Es del transporte al que asignaste la carga">su transporte</span>' : ""} ${u.nivel === "ok" ? '<span class="chip ok">eficiente</span>' : u.nivel === "ineficiente" ? '<span class="chip warn">ineficiente</span>' : '<span class="chip bad">no sirve</span>'}
+  const B = (u) => u.bloqueos || { chofer: [], unidades: {} };
+  const patHtml = (u) => [u.patente, u.patente2, u.patente3].filter(Boolean).map((p) => { const m = B(u).unidades[p];
+    return m ? `<span class="pat-bloq" title="${esc(m.join(" · "))}">${esc(p)}</span>` : esc(p); }).join(" + ");
+  const bloqUni = (u) => Object.entries(B(u).unidades).map(([p, m]) => `<small class="mal">⛔ ${esc(p)} bloqueada: ${esc(m.join(" · ").replace(/^unidad bloqueada:?\s*/i, ""))}</small>`).join("");
+  const chofHtml = (u) => { const b = B(u).chofer, nom = u.chofer_nombre ? esc(u.chofer_nombre) + (u.chofer_dni ? `<small class="dni">DNI ${esc(u.chofer_dni)}</small>` : "") : u.chofer_dni ? "DNI " + esc(u.chofer_dni) : "—";
+    return b.length ? `<span class="pat-bloq">${nom}</span><small class="mal">⛔ Chofer bloqueado: ${esc(b.join(" · ").replace(/^chofer bloqueado:?\s*/i, ""))}</small>` : nom; };
+  $("a-lista").innerHTML = v.map((u, i) => `<tr class="nivel-${u.nivel}"><td>${esc(u.transporte)}${fcTransporte() && u.transporte_id !== fcTransporte() ? ' <span class="chip warn" title="La carga está asignada a otro transporte">otro transporte</span>' : ""} ${u.nivel === "ok" ? '<span class="chip ok">eficiente</span>' : u.nivel === "ineficiente" ? '<span class="chip warn">ineficiente</span>' : '<span class="chip bad">no sirve</span>'}
     ${u.avisos.map((a) => `<small class="${a.nivel}">${a.nivel === "mal" ? "⛔" : "⚠"} ${esc(a.texto)}</small>`).join("")}</td>
-    <td class="pat">${esc([u.patente, u.patente2, u.patente3].filter(Boolean).join(" + "))}</td><td>${u.tipo === "refri" ? "❄ refri" : "seco"}</td>
-    <td class="n">${u.pallets}</td><td>${esc((u.eta || "").replace("T", " ").slice(5, 16))}</td><td>${u.chofer_nombre ? esc(u.chofer_nombre) + (u.chofer_dni ? `<small class="dni">DNI ${esc(u.chofer_dni)}</small>` : "") : u.chofer_dni ? "DNI " + esc(u.chofer_dni) : "—"}</td>
+    <td class="pat">${patHtml(u)}${bloqUni(u)}</td><td>${u.tipo === "refri" ? "❄ refri" : "seco"}</td>
+    <td class="n">${u.pallets}</td><td>${esc((u.eta || "").replace("T", " ").slice(5, 16))}</td><td>${chofHtml(u)}</td>
     <td><button type="button" class="${u.ok ? "pri" : ""}" data-elegir="${esc(u.patente)}">Asignar</button></td></tr>`).join("")
     || '<tr><td colspan="7" class="vacio">No hay unidades disponibles hoy.</td></tr>';
 }
@@ -271,7 +306,8 @@ $("a-lista").onclick = async (e) => {
   const u = CAND.find((x) => x.patente === p);
   const fc = FILAS.find((x) => x.id === ACTUAL);
   if (fc && fc.transporte_id && u.transporte_id !== fc.transporte_id && !confirm(`La carga está asignada a ${fc.transporte} y la unidad es de ${u.transporte}.\n\n¿Pasar la carga a ${u.transporte}?`)) return;
-  if (u.avisos.length && !confirm(`${u.nivel === "mal" ? "⛔ Esta unidad no sirve para esta carga" : "⚠ Asignación ineficiente"}:\n- ${u.avisos.map((a) => a.texto).join("\n- ")}\n\n¿Asignar igual?`)) return;
+  const motivos = [...u.avisos.map((a) => a.texto), ...(u.bloqueos ? [...u.bloqueos.chofer, ...Object.entries(u.bloqueos.unidades).map(([p, m]) => p + ": " + m.join(" · "))] : [])];
+  if (motivos.length && !confirm(`${u.nivel === "mal" ? "⛔ Esta unidad no sirve para esta carga" : "⚠ Asignación ineficiente"}:\n- ${motivos.join("\n- ")}\n\n¿Asignar igual?`)) return;
   try { await api(`/api/crono/${ACTUAL}/asignar`, { patente: p }); $("d-asignar").close(); ver(); } catch (er) { alert(er.message); }
 };
 function abrirEditar(id) {

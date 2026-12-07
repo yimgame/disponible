@@ -1,10 +1,10 @@
 """Usuarios del panel: contraseñas con Argon2id, sesiones en SQLite, freno a la fuerza bruta.
 
-Roles:
+Roles (2026-12-07):
   admin     todo, incluidos los usuarios del panel
-  operador  usa unidades del disponible, maneja transportes e importa (maestro de unidades, GCG, bloqueados)
-  consulta  solo mira
-Los transportes NO entran al panel: cargan su disponible con su link (token).
+  jrt       todo lo del analista + APRUEBA las solicitudes de desbloqueo (Liberaciones)
+  analista  todo (crono, asignar, transportes, importar…); en Liberaciones solicita, no aprueba
+Los transportes (coordinadores) NO entran al panel: usan su link (token). Los roles viejos operador/consulta pasan a analista.
 """
 import os
 import secrets
@@ -47,7 +47,8 @@ def iniciar():
         cols = {r["name"] for r in c.execute("PRAGMA table_info(usuarios)")}
         if "rol" not in cols:
             c.execute("ALTER TABLE usuarios ADD COLUMN rol TEXT")
-            c.execute("UPDATE usuarios SET rol = CASE WHEN admin=1 THEN 'admin' ELSE 'consulta' END")
+            c.execute("UPDATE usuarios SET rol = CASE WHEN admin=1 THEN 'admin' ELSE 'analista' END")
+        c.execute("UPDATE usuarios SET rol='analista' WHERE rol IN ('operador', 'consulta') OR rol IS NULL AND admin=0")
         if "transporte_id" not in cols:
             c.execute("ALTER TABLE usuarios ADD COLUMN transporte_id INTEGER")
         if "vista" not in cols:                       # preferencia de cada usuario: clasica | solapas
@@ -127,10 +128,11 @@ def listar():
                             ORDER BY usuario""").fetchall()
 
 
-ROLES = {"admin": "Administrador", "operador": "Operador", "consulta": "Consulta"}
+ROLES = {"admin": "Administrador", "jrt": "JRT", "analista": "Analista"}
 PERMISOS = {                       # qué puede hacer cada rol
     "usuarios": {"admin"},
-    "gestion": {"admin", "operador"},       # usar unidades, transportes, importar
+    "gestion": {"admin", "jrt", "analista"},   # todo lo operativo: crono, asignar, transportes, importar
+    "aprobar": {"admin", "jrt"},               # aprobar / rechazar solicitudes de desbloqueo
 }
 
 
@@ -139,7 +141,9 @@ def perfil(u):
     if not u:
         return None
     d = dict(u)
-    d["rol"] = d.get("rol") or ("admin" if d.get("admin") else "consulta")
+    d["rol"] = d.get("rol") or ("admin" if d.get("admin") else "analista")
+    if d["rol"] not in ROLES:
+        d["rol"] = "analista"
     d["admin"] = d["rol"] == "admin"
     d["puede"] = {k for k, roles in PERMISOS.items() if d["rol"] in roles}
     d["rol_nombre"] = ROLES[d["rol"]]
@@ -164,7 +168,7 @@ def crear(usuario, nombre, rol, transporte_id=None):
     with closing(con()) as c, c:
         if c.execute("SELECT 1 FROM usuarios WHERE usuario=?", (usuario,)).fetchone():
             raise ValueError("Ese usuario ya existe.")
-        c.execute("INSERT INTO usuarios (usuario, nombre, clave_hash, admin, rol) VALUES (?,?,?,0,'consulta')",
+        c.execute("INSERT INTO usuarios (usuario, nombre, clave_hash, admin, rol) VALUES (?,?,?,0,'analista')",
                   (usuario, nombre.strip()[:80], ph.hash(clave)))
     cambiar_rol(usuario, rol, transporte_id)
     return clave

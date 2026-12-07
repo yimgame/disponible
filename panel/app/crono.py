@@ -336,12 +336,32 @@ def evaluar(f, u):
         avisos.append({"nivel": "ineficiente", "texto": f"ineficiente: sobran {sobran} pallets (unidad de {upl}, carga de {pl})"})
     if u.get("bloqueado"):
         m = (u.get("bloqueo_motivo") or "").strip()
-        avisos.append({"nivel": "mal", "texto": m if re.match(r"(?i)(chofer|unidad)", m) else "unidad bloqueada" + (": " + m if m else "")})
+        avisos.append({"nivel": "mal", "bloqueo": True,
+                       "texto": m if re.match(r"(?i)(chofer|unidad)", m) else "unidad bloqueada" + (": " + m if m else "")})
     nivel = "mal" if any(a["nivel"] == "mal" for a in avisos) else "ineficiente" if avisos else "ok"
     return nivel, avisos, max(sobran, 0)
 
 
 ORDEN = {"ok": 0, "ineficiente": 1, "mal": 2}
+
+
+def bloqueos_de(u):
+    """Separa el motivo de bloqueo de una fila del disponible: {"chofer": [motivos], "unidades": {patente: [motivos]}}.
+    Los textos vienen de logica.alertas: «Chofer …» es del chofer; el resto es de la unidad que nombran entre paréntesis
+    (o de la primera del equipo)."""
+    pats = [p for p in (u.get("patente"), u.get("patente2"), u.get("patente3")) if p]
+    out = {"chofer": [], "unidades": {}}
+    if not u.get("bloqueado"):
+        return out
+    for t in [x.strip() for x in (u.get("bloqueo_motivo") or "").split(" · ") if x.strip()]:
+        if t.lower().startswith("chofer") or t.lower().startswith("el chofer"):
+            out["chofer"].append(t)
+        else:
+            p = next((p for p in pats if p in t), pats[0] if pats else "")
+            out["unidades"].setdefault(p, []).append(re.sub(rf"\s*\({re.escape(p)}\)", "", t) if p else t)
+    if not out["chofer"] and not out["unidades"] and pats:
+        out["unidades"][pats[0]] = ["bloqueada"]
+    return out
 
 
 def candidatas(cid, fecha=None, transporte_id=None):
@@ -355,7 +375,8 @@ def candidatas(cid, fecha=None, transporte_id=None):
         nivel, avisos, sobran = evaluar(f, u)
         salida.append({**{k: u[k] for k in ("patente", "patente2", "patente3", "transporte_id", "transporte", "tipo", "pallets",
                                             "eta", "chofer_dni", "chofer_nombre", "configuracion", "bloqueado")},
-                       "avisos": avisos, "nivel": nivel, "ok": nivel == "ok", "sobran": sobran,
+                       "avisos": [a for a in avisos if not a.get("bloqueo")], "bloqueos": bloqueos_de(u),
+                       "nivel": nivel, "ok": nivel == "ok", "sobran": sobran,
                        "del_transporte": bool(f["transporte_id"]) and u["transporte_id"] == f["transporte_id"]})
     salida.sort(key=lambda u: (not u["del_transporte"], ORDEN[u["nivel"]], u["sobran"], u["eta"] or "9", u["transporte"] or ""))
     return {"carga": f, "refri": es_refri(f), "pl": _pl(f), "unidades": salida}

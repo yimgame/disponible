@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, choferes, crono, db, gcg_api, logica, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, db, gcg_api, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -38,6 +38,7 @@ def _inicio():
     crono.iniciar()
     registro.iniciar()
     choferes.iniciar()
+    liberaciones.iniciar()
     secretos.iniciar()
     auth.iniciar()
     respaldo.iniciar()
@@ -158,7 +159,7 @@ def usuarios(req: Request):
 
 @app.post(PREFIJO + "/usuarios", response_class=HTMLResponse)
 def usuarios_post(req: Request, accion: str = Form(...), usuario: str = Form(""), nombre: str = Form(""),
-                  rol: str = Form("consulta")):
+                  rol: str = Form("analista")):
     _mismo_origen(req)
     u = _requiere(req, "usuarios")
     nuevo, error = None, None
@@ -697,6 +698,125 @@ def ayuda(req: Request):
 @app.get(PREFIJO + "/salud")
 def salud():
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ Liberaciones (solicitudes de desbloqueo)
+@app.get(PREFIJO + "/liberaciones", response_class=HTMLResponse)
+def liberaciones_pagina(req: Request):
+    u = _requiere(req, "gestion")
+    c = mail.config()
+    return plantillas.TemplateResponse(req, "liberaciones.html", {
+        "u": u, "puede_aprobar": "aprobar" in u["puede"], "hoy": db.hoy(), "estados": liberaciones.ESTADOS,
+        "jrt": mail.jrt(), "mail_activo": c["activo"]})
+
+
+@app.get(PREFIJO + "/api/liberaciones")
+def api_liberaciones(req: Request, estado: str = "abiertas", desde: str = "", hasta: str = "", texto: str = "", id: str = ""):
+    _requiere(req, "gestion")
+    if _int(id):
+        try:
+            filas, cuenta = [liberaciones.obtener(_int(id))], {}
+        except liberaciones.Error as e:
+            return _err(e, 404)
+    else:
+        r = liberaciones.listar(estado, _fecha(desde, None) if desde else None, _fecha(hasta, None) if hasta else None, texto)
+        filas, cuenta = r["filas"], r["cuenta"]
+    for x in filas:
+        x["texto"] = liberaciones.texto(x)
+    return {"ok": True, "filas": filas, "cuenta": cuenta}
+
+
+@app.post(PREFIJO + "/api/liberaciones/{lid}/{accion}")
+async def api_liberacion_accion(req: Request, lid: int, accion: str):
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json() if (await req.body()) else {}
+    try:
+        if accion == "solicitar":
+            r = liberaciones.solicitar(lid, u["usuario"], b.get("nota", ""), rol=u["rol"])
+        elif accion in ("aprobar", "rechazar"):
+            if "aprobar" not in u["puede"]:
+                raise HTTPException(403, "Solo el JRT aprueba o rechaza desbloqueos")
+            r = liberaciones.resolver(lid, u["usuario"], accion == "aprobar", b.get("nota", ""), rol=u["rol"])
+        else:
+            raise HTTPException(404)
+    except liberaciones.Error as e:
+        return _err(e)
+    r["texto"] = liberaciones.texto(r)
+    return {"ok": True, "fila": r}
+
+
+# ------------------------------------------------------------------ Mail (SMTP) y envío del crono a los transportes
+@app.get(PREFIJO + "/mail", response_class=HTMLResponse)
+def mail_pagina(req: Request, msg: str = "", error: str = ""):
+    u = _requiere(req, "gestion")
+    inf = secretos.info("mail_clave") or {}
+    return plantillas.TemplateResponse(req, "mail.html", {"u": u, "c": mail.config(), "msg": msg, "error": error,
+                                                          "admin": "usuarios" in u["puede"], "clave_info": inf})
+
+
+@app.post(PREFIJO + "/mail")
+async def mail_post(req: Request):
+    _mismo_origen(req)
+    u = _requiere(req, "usuarios")
+    f = {k: str(v) for k, v in (await req.form()).items()}
+    if f.get("accion") == "probar":
+        err = mail.enviar(f.get("para") or mail.config()["mail_de"], "Prueba de mail · Disponible de unidades",
+                          "<p>Si te llegó este mail, el envío desde el Disponible funciona. ✔</p>", "Si te llegó este mail, el envío funciona.")
+        dest = f"{PREFIJO}/mail?" + (f"error={quote(err)}" if err else f"msg={quote('Mail de prueba enviado a ' + (f.get('para') or mail.config()['mail_de']))}")
+        return RedirectResponse(dest, 303)
+    if f.get("mail_seguridad") not in ("starttls", "ssl", "ninguna"):
+        f["mail_seguridad"] = "starttls"
+    if f.get("mail_puerto") and not f["mail_puerto"].isdigit():
+        return RedirectResponse(f"{PREFIJO}/mail?error={quote('El puerto es un número (587, 465 o 25).')}", 303)
+    mail.guardar({**{k: f.get(k, "") for k in mail.CAMPOS}, "mail_clave": f.get("mail_clave", ""),
+                  "borrar_clave": f.get("borrar_clave") == "1"}, u["usuario"])
+    return RedirectResponse(f"{PREFIJO}/mail?msg={quote('Configuración guardada. Probala con «Mandar mail de prueba».')}", 303)
+
+
+def _mail_transporte(t):
+    p = logica.proveedor(t.get("nro_proveedor")) or {}
+    return mail.destinatarios(p.get("mail") or "")
+
+
+@app.get(PREFIJO + "/api/crono/mail-transporte")
+def api_crono_mail_destino(req: Request, transporte_id: str = ""):
+    _requiere(req, "gestion")
+    t = logica.transporte(_int(transporte_id)) if _int(transporte_id) else None
+    if not t:
+        return _err("Elegí un transporte en el filtro.")
+    return {"ok": True, "transporte": t["nombre"], "para": _mail_transporte(t), "mail_activo": mail.config()["activo"]}
+
+
+@app.post(PREFIJO + "/api/crono/mail-transporte")
+async def api_crono_mail(req: Request):
+    """Manda por mail al transporte TODAS sus cargas del rango (mismas columnas que el crono). Manual, desde el crono."""
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    t = logica.transporte(_int(b.get("transporte_id"))) if _int(b.get("transporte_id")) else None
+    if not t:
+        return _err("Elegí un transporte en el filtro.")
+    para = mail.destinatarios(b.get("para") or "") or _mail_transporte(t)
+    if not para:
+        return _err(f"{t['nombre']} no tiene mail en el maestro de proveedores.")
+    filas = crono.listar(b.get("base") or None, _fecha(b.get("desde") or "", None), _fecha(b.get("hasta") or "", None),
+                         transporte_id=t["id"], sin_fecha=False)["filas"]
+    if not filas:
+        return _err("No hay cargas de ese transporte en el rango.")
+    cols = [(c, tt) for c, tt, _ in crono.COLUMNAS]
+    d0, d1 = b.get("desde") or "", b.get("hasta") or ""
+    rango = f"del {d0[8:10]}/{d0[5:7]} al {d1[8:10]}/{d1[5:7]}" if d0 and d1 else ""
+    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px"><p>Hola {mail.e(t["nombre"])}, estas son sus cargas {rango}'
+              f' ({len(filas)}):</p>{mail.tabla_html([("base", "BASE")] + cols, filas)}'
+              f'<p style="color:#666;font-size:12px">Enviado por {mail.e(u.get("nombre") or u["usuario"])} desde el Disponible de unidades.</p></div>')
+    txt = "\t".join(["BASE"] + [tt for _, tt in cols]) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c in ["base"] + [c for c, _ in cols]) for f in filas)
+    err = mail.enviar(para, f"Cronograma de cargas {rango} · {t['nombre']}", cuerpo, txt)
+    if err:
+        return _err(err)
+    registro.anotar("mando_mail_transporte", u["usuario"], u["rol"], t, base=b.get("base") or None, cargas=len(filas),
+                    para=", ".join(para), rango=rango or None)
+    return {"ok": True, "mensaje": f"Mail enviado a {', '.join(para)} con {len(filas)} carga(s)."}
 
 
 # ------------------------------------------------------------------ público: el transporte con su link

@@ -25,11 +25,13 @@ ACCIONES = {
     "asigno_carga_transporte": "Asignó la carga a un transporte", "quito_carga_transporte": "Sacó la carga del transporte",
     "asigno_unidad": "Asignó unidad (base / carga)", "quito_unidad": "Liberó / quitó la unidad (vuelve al disponible)",
     "reasigno_unidad": "Reasignó la carga a otra unidad", "edito_chofer": "Editó datos del chofer (celular)",
-    "reconsulto_gcg": "Volvió a consultar GCG", "agrego_bloqueo": "Agregó un bloqueo manual", "quito_bloqueo": "Quitó un bloqueo manual",
+    "reconsulto_gcg": "Volvió a consultar GCG", "solicito_desbloqueo": "Solicitó el desbloqueo",
+    "aprobo_desbloqueo": "Aprobó el desbloqueo (JRT)", "rechazo_desbloqueo": "Rechazó el desbloqueo (JRT)",
+    "mando_mail_transporte": "Mandó el crono por mail al transporte", "agrego_bloqueo": "Agregó un bloqueo manual", "quito_bloqueo": "Quitó un bloqueo manual",
     "facturada": "Marcó facturada", "no_facturada": "Quitó facturada", "edito_carga": "Editó la carga",
     "borro_carga": "Borró la carga", "importo_crono": "Cargó / actualizó el crono",
 }
-ROLES = {"analista": "Analista", "transporte": "Coordinador del transporte", "agente": "Agente (API)", "sistema": "Sistema"}
+ROLES = {"analista": "Analista", "jrt": "JRT", "admin": "Administrador", "transporte": "Coordinador del transporte", "agente": "Agente (API)", "sistema": "Sistema"}
 
 
 def iniciar():
