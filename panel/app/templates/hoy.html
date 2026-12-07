@@ -290,7 +290,7 @@ function abrirUso(patente) {
 }
 // Al elegir la base: las cargas del crono de esa base que esperan unidad (con los avisos de temperatura y pallets)
 let CARGA = null, CARGAS = [], tBase;
-const NIVEL = { ok: '<span class="chip ok">justo</span>', ineficiente: '<span class="chip warn">ineficiente</span>', mal: '<span class="chip bad">no sirve</span>' };
+const NIVEL = { ok: '<span class="chip ok">eficiente</span>', ineficiente: '<span class="chip warn">ineficiente</span>', mal: '<span class="chip bad">no sirve</span>' };
 $('u-destino').addEventListener('input', () => { clearTimeout(tBase); tBase = setTimeout(cargasDeBase, 300); });
 async function cargasDeBase() {
   CARGA = null; const base = $('u-destino').value.trim();

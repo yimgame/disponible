@@ -321,7 +321,7 @@ def _pl(f):
 
 def evaluar(f, u):
     """Qué tan bien va la unidad u (fila del disponible) para la carga f: (nivel, avisos, pallets que sobran).
-    nivel «mal» = no sirve; «ineficiente» = sirve pero desperdicia; «ok» = justo."""
+    nivel «mal» = no sirve; «ineficiente» = sirve pero desperdicia; «ok» = eficiente."""
     refri, pl = es_refri(f), _pl(f)
     avisos = []
     if refri and u["tipo"] != "refri":
@@ -335,7 +335,8 @@ def evaluar(f, u):
     elif sobran > 0:
         avisos.append({"nivel": "ineficiente", "texto": f"ineficiente: sobran {sobran} pallets (unidad de {upl}, carga de {pl})"})
     if u.get("bloqueado"):
-        avisos.append({"nivel": "mal", "texto": "bloqueada: " + (u.get("bloqueo_motivo") or "")})
+        m = (u.get("bloqueo_motivo") or "").strip()
+        avisos.append({"nivel": "mal", "texto": m if re.match(r"(?i)(chofer|unidad)", m) else "unidad bloqueada" + (": " + m if m else "")})
     nivel = "mal" if any(a["nivel"] == "mal" for a in avisos) else "ineficiente" if avisos else "ok"
     return nivel, avisos, max(sobran, 0)
 

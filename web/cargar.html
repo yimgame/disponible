@@ -471,7 +471,7 @@ async function cargarCrono() {
   } catch (e) { $('crono-sub').textContent = e.message; }
 }
 // ---- asignar: el coordinador elige qué unidad suya va a cada carga que le asignó el analista
-const NIV = { ok: '✔ justo', ineficiente: '⚠ ineficiente', mal: '⛔ no sirve' };
+const NIV = { ok: '✔ eficiente', ineficiente: '⚠ ineficiente', mal: '⛔ no sirve' };
 async function postCrono(cid, accion, cuerpo) {
   const r = await fetch(`${API}/crono/${cid}/${accion}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo || {}) });
   const d = await r.json().catch(() => ({}));
