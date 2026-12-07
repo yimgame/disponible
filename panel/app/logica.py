@@ -268,7 +268,7 @@ def semaforo(tipo, clave, g=None, en_vivo=True, fresco=False, forzar_vivo=False)
         r = gcg_api.consultar(tipo, clave, usar_cache=not fresco)
         if r.get("ok"):
             return {**r["semaforo"], "proximos": r["proximos"], "criticos": r["criticos"], "otros_vencidos": [],
-                    "pendientes": r["pendientes"], "consultado": r.get("consultado"),
+                    "pendientes": r["pendientes"], "consultado": r.get("consultado"), "nombre": r.get("nombre"),
                     "fuente": "GCG en vivo" + (" (caché)" if r.get("cache") else "")}
     if g is None:
         g = (info_chofer(clave) if tipo == "chofer" else info_unidad(clave))["gcg"]
@@ -513,6 +513,7 @@ def registrar_movimiento(t, b, informante="link"):
     chofer_nombre = (gch or {}).get("nombre")
     det = detalle_gcg(list(zip(patentes, roles)), dni, gch) if accion == "agrega" else {}
     chofer_semaforo = (det.get("chofer") or {}).get("color")
+    chofer_nombre = chofer_nombre or (det.get("chofer") or {}).get("nombre")      # apellido y nombre de GCG en vivo
     unidad_semaforo = (det.get("unidad") or {}).get("color")
     fila = {"creado": ahora.isoformat(timespec="microseconds"), "fecha": ahora.date().isoformat(),
             "hora": ahora.strftime("%H:%M"), "transporte_id": t["id"], "transporte": t["nombre"], "patente": patente,
@@ -561,7 +562,8 @@ def detalle_gcg(equipo_, dni=None, gch=None, fresco=False, forzar_vivo=False):
                                         for x in unidades for p in x["pendientes"]]}
     if dni:
         s = semaforo("chofer", dni, gch, True, fresco, forzar_vivo)
-        out["chofer"] = {"color": s["color"], "texto": s["texto"], "fuente": s.get("fuente"), "pendientes": s.get("pendientes", [])}
+        out["chofer"] = {"color": s["color"], "texto": s["texto"], "fuente": s.get("fuente"), "pendientes": s.get("pendientes", []),
+                         "nombre": s.get("nombre") or (gch or {}).get("nombre") or None}
     return out
 
 

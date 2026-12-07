@@ -743,8 +743,9 @@ def publico_alertas(token: str, patente: str = "", patente2: str = "", patente3:
 
 def _crono_tte(t):
     """Las cargas del transporte con el celular del chofer (de su lista de choferes) para mandarle la carga por WhatsApp."""
-    cel = choferes.celulares(t["id"])
-    return [{**f, "celular": cel.get(f.get("dni") or "", "")} for f in crono.del_transporte(t["id"])]
+    cel, nom = choferes.celulares(t["id"]), choferes.nombres(t["id"])
+    return [{**f, "celular": cel.get(f.get("dni") or "", ""), "chofer": f.get("chofer") or nom.get(f.get("dni") or "", "")}
+            for f in crono.del_transporte(t["id"])]
 
 
 @app.get(PREFIJO + "/publico/t/{token}/crono")

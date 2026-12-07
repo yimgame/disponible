@@ -48,6 +48,13 @@ def celulares(transporte_id):
     return {d: g["celular"] for d, g in _guardados(transporte_id).items() if g.get("celular")}
 
 
+def nombres(transporte_id):
+    """Nombre de cada chofer (el que guardó el coordinador, el de GCG o el del disponible) para completar el crono."""
+    out = {d: u["nombre"] for d, u in _usados(transporte_id).items() if u["nombre"]}
+    out.update({d: g["nombre"] for d, g in _guardados(transporte_id).items() if g.get("nombre")})
+    return out
+
+
 def listar(t, con_gcg=True):
     usados, guardados = _usados(t["id"]), _guardados(t["id"])
     salida = []
@@ -63,7 +70,12 @@ def listar(t, con_gcg=True):
             bloq = [b["motivo"] or "sin motivo" for b in ic["bloqueos"]]
             x.update(gcg=det, bloqueos=bloq, bloqueado=bool(bloq) or det.get("color") == "rojo")
             if not x["nombre"]:
-                x["nombre"] = (ic["gcg"] or {}).get("nombre") or ""      # del exporte de GCG
+                x["nombre"] = det.get("nombre") or (ic["gcg"] or {}).get("nombre") or ""   # GCG en vivo o el exporte
+                if x["nombre"]:                                       # queda guardado para el crono y la próxima
+                    with closing(db.con()) as c, c:
+                        c.execute("""INSERT INTO choferes_transporte (transporte_id, dni, nombre, actualizado) VALUES (?,?,?,?)
+                                     ON CONFLICT(transporte_id, dni) DO UPDATE SET nombre=COALESCE(choferes_transporte.nombre, excluded.nombre)""",
+                                  (t["id"], dni, x["nombre"][:80], db.ahora_iso()))
         salida.append(x)
     return salida
 
