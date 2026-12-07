@@ -148,7 +148,7 @@ def cuenta_post(req: Request, actual: str = Form(""), nueva: str = Form(""), rep
 
 def _usuarios_pagina(req, u, nuevo=None, error=None):
     return plantillas.TemplateResponse(req, "usuarios.html", {"u": u, "usuarios": auth.listar(), "nuevo": nuevo,
-                                                              "error": error, "roles": auth.ROLES},
+                                                              "error": error, "roles": auth.ROLES, "jrts": auth.jrts()},
                                        status_code=400 if error else 200)
 
 
@@ -159,13 +159,18 @@ def usuarios(req: Request):
 
 @app.post(PREFIJO + "/usuarios", response_class=HTMLResponse)
 def usuarios_post(req: Request, accion: str = Form(...), usuario: str = Form(""), nombre: str = Form(""),
-                  rol: str = Form("analista")):
+                  rol: str = Form("analista"), mail: str = Form(""), jrt: str = Form("")):
     _mismo_origen(req)
     u = _requiere(req, "usuarios")
     nuevo, error = None, None
     try:
         if accion == "crear":
             nuevo = (usuario.strip().lower(), auth.crear(usuario, nombre, rol))
+            auth.guardar_datos(nuevo[0], mail, jrt)
+        elif accion == "datos":                       # mail (también el propio) y, para analistas, rol y JRT
+            if usuario != u["usuario"] and rol and rol != (auth.datos(usuario) or {}).get("rol"):
+                auth.cambiar_rol(usuario, rol)
+            auth.guardar_datos(usuario, mail, jrt)
         elif usuario == u["usuario"]:
             error = "No podés modificar tu propio usuario desde acá (usá Mi cuenta)."
         elif accion == "rol":
@@ -707,7 +712,7 @@ def liberaciones_pagina(req: Request):
     c = mail.config()
     return plantillas.TemplateResponse(req, "liberaciones.html", {
         "u": u, "puede_aprobar": "aprobar" in u["puede"], "hoy": db.hoy(), "estados": liberaciones.ESTADOS,
-        "jrt": mail.jrt(), "mail_activo": c["activo"]})
+        "jrt": liberaciones.destinos(u["usuario"])[0], "cc": liberaciones.destinos(u["usuario"])[1], "mail_activo": c["activo"]})
 
 
 @app.get(PREFIJO + "/api/liberaciones")

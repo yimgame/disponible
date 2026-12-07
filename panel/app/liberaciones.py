@@ -12,7 +12,7 @@ Pendiente: mandar la aprobación a la app de bloqueos por API (token) para regis
 import json
 from contextlib import closing
 
-from . import db, mail, registro
+from . import auth, db, mail, registro
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS liberaciones (
@@ -137,15 +137,35 @@ def html_mail(r, intro):
 </div>"""
 
 
-def _avisar_jrt(r, intro, asunto):
-    para = mail.jrt()
+def destinos(usuario=None):
+    """(para, cc) de los avisos. Con usuario (un analista que solicita): su JRT, con copia a los analistas de ese JRT
+    (él incluido). Sin usuario (detección automática): todos los JRT, con copia a sus analistas. Siempre se suman los
+    mails extra de ⚙ → ✉ Mail."""
+    yo = auth.datos(usuario) if usuario else None
+    if yo and yo.get("rol") == "analista" and yo.get("jrt"):
+        jefes = [j for j in auth.jrts() if j["usuario"] == yo["jrt"]]
+    else:
+        jefes = auth.jrts()
+    para = [j["mail"] for j in jefes if j.get("mail")] + mail.jrt()
+    cc = [a["mail"] for j in jefes for a in auth.analistas_de(j["usuario"]) if a.get("mail")]
+    if yo and yo.get("mail"):
+        cc.append(yo["mail"])
+    vistos = set()
+    uniq = lambda xs: [x for x in xs if not (x.lower() in vistos or vistos.add(x.lower()))]
+    para = uniq(para)
+    return para, uniq([x for x in cc if x.lower() not in {p.lower() for p in para}])
+
+
+def _avisar_jrt(r, intro, asunto, usuario=None):
+    para, cc = destinos(usuario)
     if not para or not mail.config()["activo"]:
-        return "sin mail configurado"
+        return "sin mail configurado" if not mail.config()["activo"] else "sin mail del JRT"
 
     def anotar(err):
         with closing(db.con()) as c, c:
-            c.execute("UPDATE liberaciones SET mail=? WHERE id=?", ((err or f"enviado a {', '.join(para)}")[:300], r["id"]))
-    mail.enviar_luego(para, asunto, html_mail(r, intro), texto(r), al_terminar=anotar)
+            c.execute("UPDATE liberaciones SET mail=? WHERE id=?",
+                      ((err or f"enviado a {', '.join(para)}" + (f" (cc {', '.join(cc)})" if cc else ""))[:300], r["id"]))
+    mail.enviar_luego(para, asunto, html_mail(r, intro), texto(r), al_terminar=anotar, cc=cc)
     return "enviando"
 
 
@@ -175,7 +195,7 @@ def solicitar(lid, usuario, nota="", rol="analista"):
     registro.anotar("solicito_desbloqueo", usuario, rol, (r["transporte_id"], r["transporte"]), patente=r["patentes"],
                     motivo=r["motivo"], nota=r.get("nota") or None, chofer_dni=r.get("chofer_dni"))
     r["aviso_mail"] = _avisar_jrt(r, f"{usuario} solicita la liberación de esta unidad." + (f" Nota: {r['nota']}" if r.get("nota") else ""),
-                                  f"Solicitud de desbloqueo: {r['patentes']} ({r['transporte']})")
+                                  f"Solicitud de desbloqueo: {r['patentes']} ({r['transporte']})", usuario)
     return r
 
 

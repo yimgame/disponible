@@ -11,7 +11,8 @@
   <h2>Estado</h2>
   <p>{% if c.activo %}<span class="chip ok">✔ Configurado</span> manda como <code>{{ c.mail_de }}</code> por <code>{{ c.mail_host }}:{{ c.mail_puerto }}</code>
      {% else %}<span class="chip na">Sin configurar</span> <span class="suave">no se manda ningún mail; todo lo demás funciona igual.</span>{% endif %}</p>
-  <p>Avisos al JRT: {% if c.mail_jrt %}<b>{{ c.mail_jrt }}</b>{% else %}<span class="suave">sin destinatarios</span>{% endif %}</p>
+  <p>Avisos de Liberaciones: a los usuarios <b>JRT</b> (con su mail) y en copia sus <b>analistas</b> — se configuran en ⚙ → 👥 Usuarios.
+     {% if c.mail_jrt %}Además: <b>{{ c.mail_jrt }}</b>{% endif %}</p>
 </section>
 
 {% if admin %}
@@ -29,7 +30,7 @@
       <input name="mail_clave" type="password" autocomplete="new-password" placeholder="{{ 'Pegá una nueva para reemplazarla' if c.clave_cargada else 'contraseña o clave de aplicación' }}"></label>
     <label>Remitente (mail) <input name="mail_de" value="{{ c.mail_de }}" placeholder="disponible@empresa.com"></label>
     <label>Remitente (nombre) <input name="mail_de_nombre" value="{{ c.mail_de_nombre }}" placeholder="Disponible de unidades"></label>
-    <label style="flex:1 1 24rem">Mails del JRT <span class="suave">(separados por coma; reciben el aviso de disponible con bloqueo)</span>
+    <label style="flex:1 1 24rem">Mails extra para los avisos <span class="suave">(opcional, separados por coma; además de los JRT de ⚙ → Usuarios)</span>
       <input name="mail_jrt" value="{{ c.mail_jrt }}" placeholder="jrt@empresa.com, otro@empresa.com"></label>
     <label style="flex:1 1 24rem">Dirección pública del panel <span class="suave">(para el link del mail, sin /panel)</span>
       <input name="url_publica" value="{{ c.url_publica }}" placeholder="https://disponible.cherin.com.ar"></label>

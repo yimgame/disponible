@@ -35,7 +35,7 @@
 .kpis { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
 .lib.foco { box-shadow: 0 0 0 2px var(--ok); }
 </style>
-<script>const P = "{{ P }}", HOY = "{{ hoy }}", APRUEBA = {{ 'true' if puede_aprobar else 'false' }}, JRT = {{ jrt | tojson }}, ESTADOS = {{ estados | tojson }};</script>
+<script>const P = "{{ P }}", HOY = "{{ hoy }}", APRUEBA = {{ 'true' if puede_aprobar else 'false' }}, JRT = {{ jrt | tojson }}, CC = {{ cc | tojson }}, ESTADOS = {{ estados | tojson }};</script>
 {% raw %}
 <script>
 const $ = (id) => document.getElementById(id);
@@ -96,7 +96,7 @@ $("lista").onclick = async (e) => {
   const b = e.target.closest("button"); if (!b) return;
   const card = b.closest(".lib"), f = FILAS.find((x) => String(x.id) === card.dataset.id);
   if (b.dataset.compartir === "mail") {
-    location.href = `mailto:${encodeURIComponent(JRT.join(","))}?subject=${encodeURIComponent("Solicitud de desbloqueo: " + f.patentes + " (" + f.transporte + ")")}&body=${encodeURIComponent(f.texto)}`;
+    location.href = `mailto:${encodeURIComponent(JRT.join(","))}?${CC.length ? "cc=" + encodeURIComponent(CC.join(",")) + "&" : ""}subject=${encodeURIComponent("Solicitud de desbloqueo: " + f.patentes + " (" + f.transporte + ")")}&body=${encodeURIComponent(f.texto)}`;
   } else if (b.dataset.compartir === "wa") {
     window.open("https://wa.me/?text=" + encodeURIComponent(f.texto), "_blank", "noopener");
   } else if (b.dataset.compartir === "copiar") {

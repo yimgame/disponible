@@ -7,6 +7,7 @@ Roles (2026-12-07):
 Los transportes (coordinadores) NO entran al panel: usan su link (token). Los roles viejos operador/consulta pasan a analista.
 """
 import os
+import re
 import secrets
 import sqlite3
 import time
@@ -51,6 +52,10 @@ def iniciar():
         c.execute("UPDATE usuarios SET rol='analista' WHERE rol IN ('operador', 'consulta') OR rol IS NULL AND admin=0")
         if "transporte_id" not in cols:
             c.execute("ALTER TABLE usuarios ADD COLUMN transporte_id INTEGER")
+        if "mail" not in cols:                        # 2026-12-07: avisos de Liberaciones (JRT: para, analistas: en copia)
+            c.execute("ALTER TABLE usuarios ADD COLUMN mail TEXT")
+        if "jrt" not in cols:                         # analista → usuario del JRT que le corresponde
+            c.execute("ALTER TABLE usuarios ADD COLUMN jrt TEXT")
         if "vista" not in cols:                       # preferencia de cada usuario: clasica | solapas
             c.execute("ALTER TABLE usuarios ADD COLUMN vista TEXT")
         if not c.execute("SELECT 1 FROM usuarios").fetchone():
@@ -124,7 +129,7 @@ def cambiar_clave(usuario, actual, nueva):
 
 def listar():
     with closing(con()) as c:
-        return c.execute("""SELECT usuario, nombre, admin, rol, activo, ultimo_ingreso FROM usuarios
+        return c.execute("""SELECT usuario, nombre, admin, rol, activo, ultimo_ingreso, mail, jrt FROM usuarios
                             ORDER BY usuario""").fetchall()
 
 
@@ -172,6 +177,43 @@ def crear(usuario, nombre, rol, transporte_id=None):
                   (usuario, nombre.strip()[:80], ph.hash(clave)))
     cambiar_rol(usuario, rol, transporte_id)
     return clave
+
+
+def _mail_ok(m):
+    m = (m or "").strip().lower()
+    if m and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[a-z]{2,}", m):
+        raise ValueError("Revisá el mail (ej. nombre@empresa.com).")
+    return m or None
+
+
+def guardar_datos(usuario, mail=None, jrt=None):
+    """Mail del usuario y, si es analista, el JRT que le corresponde ('' = ninguno)."""
+    m = _mail_ok(mail)
+    with closing(con()) as c, c:
+        u = c.execute("SELECT rol FROM usuarios WHERE usuario=?", (usuario,)).fetchone()
+        if not u:
+            raise ValueError("No existe ese usuario.")
+        j = (jrt or "").strip().lower() or None
+        if j and not c.execute("SELECT 1 FROM usuarios WHERE usuario=? AND rol='jrt' AND activo=1", (j,)).fetchone():
+            raise ValueError("Ese JRT no existe o no tiene rol JRT.")
+        c.execute("UPDATE usuarios SET mail=?, jrt=? WHERE usuario=?", (m, j if u["rol"] == "analista" else None, usuario))
+
+
+def jrts():
+    """Usuarios JRT activos: [{usuario, nombre, mail}]."""
+    with closing(con()) as c:
+        return [dict(r) for r in c.execute("SELECT usuario, nombre, mail FROM usuarios WHERE rol='jrt' AND activo=1 ORDER BY nombre, usuario")]
+
+
+def analistas_de(jrt):
+    with closing(con()) as c:
+        return [dict(r) for r in c.execute("SELECT usuario, nombre, mail FROM usuarios WHERE rol='analista' AND activo=1 AND jrt=?", (jrt,))]
+
+
+def datos(usuario):
+    with closing(con()) as c:
+        r = c.execute("SELECT usuario, nombre, rol, mail, jrt FROM usuarios WHERE usuario=?", (usuario,)).fetchone()
+    return dict(r) if r else None
 
 
 def blanquear(usuario):

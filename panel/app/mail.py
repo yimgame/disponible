@@ -40,6 +40,16 @@ def destinatarios(texto):
     return [a for _, a in getaddresses([str(texto or "").replace(";", ",")]) if "@" in a and "." in a.split("@")[-1]]
 
 
+def admins():
+    """Mails de los usuarios Administrador activos: van en copia de todos los mails (pedido del usuario 2026-12-07)."""
+    from . import auth
+    try:
+        with auth.con() as c:
+            return [r["mail"] for r in c.execute("SELECT mail FROM usuarios WHERE rol='admin' AND activo=1 AND mail IS NOT NULL AND mail<>''")]
+    except Exception:                            # noqa: BLE001 — base vieja sin la columna mail
+        return []
+
+
 def jrt():
     return destinatarios(config()["mail_jrt"])
 
@@ -61,8 +71,11 @@ def enviar(para, asunto, cuerpo_html, cuerpo_texto=None, cc=None):
     m["Subject"] = asunto
     m["From"] = formataddr((c["mail_de_nombre"] or "Disponible de unidades", c["mail_de"]))
     m["To"] = ", ".join(para)
+    cc = (destinatarios(cc) if isinstance(cc, str) else list(cc or [])) + admins()   # el admin va en copia en todo
+    vistos = {x.lower() for x in para}
+    cc = [x for x in cc if x and not (x.lower() in vistos or vistos.add(x.lower()))]
     if cc:
-        m["Cc"] = ", ".join(destinatarios(cc) if isinstance(cc, str) else cc)
+        m["Cc"] = ", ".join(cc)
     m.set_content(cuerpo_texto or "Este mensaje se ve mejor en un lector de correo con HTML.")
     m.add_alternative(cuerpo_html, subtype="html")
     try:
@@ -84,10 +97,10 @@ def enviar(para, asunto, cuerpo_html, cuerpo_texto=None, cc=None):
         return f"No se pudo mandar el mail ({type(e).__name__}: {str(e)[:160]})"
 
 
-def enviar_luego(para, asunto, cuerpo_html, cuerpo_texto=None, al_terminar=None):
+def enviar_luego(para, asunto, cuerpo_html, cuerpo_texto=None, al_terminar=None, cc=None):
     """Igual que enviar, en un hilo aparte (para avisos automáticos). al_terminar(error_o_None)."""
     def correr():
-        err = enviar(para, asunto, cuerpo_html, cuerpo_texto)
+        err = enviar(para, asunto, cuerpo_html, cuerpo_texto, cc=cc)
         if err:
             print(f"[mail] {asunto}: {err}", flush=True)
         if al_terminar:

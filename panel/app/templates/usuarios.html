@@ -10,18 +10,22 @@
   {% endif %}
   <div class="tabla-scroll">
   <table>
-    <thead><tr><th>Usuario</th><th>Nombre</th><th>Rol</th><th>Estado</th><th>Último ingreso (UTC)</th><th></th></tr></thead>
+    <thead><tr><th>Usuario</th><th>Nombre</th><th>Mail</th><th>Rol</th><th>JRT <span class="suave">(de cada analista)</span></th><th></th><th>Estado</th><th>Último ingreso (UTC)</th><th></th></tr></thead>
     <tbody>
     {% for x in usuarios %}
+      {% set yo = x.usuario == u.usuario %}
       <tr class="{{ '' if x.activo else 'apagado' }}">
         <td>{{ x.usuario }}</td><td>{{ x.nombre or '' }}</td>
-        <td>{% if x.usuario != u.usuario %}
-          <form method="post" class="fila-rol"><input type="hidden" name="accion" value="rol"><input type="hidden" name="usuario" value="{{ x.usuario }}">
-            <select name="rol">{% for k, v in roles.items() %}<option value="{{ k }}" {{ 'selected' if (x.rol or 'analista') == k }}>{{ v }}</option>{% endfor %}</select>
-            <button class="chico">Cambiar</button></form>
-          {% else %}{{ roles[x.rol] if x.rol else 'Administrador' }}{% endif %}</td>
+        <td><input form="f-{{ loop.index }}" name="mail" type="email" value="{{ x.mail or '' }}" placeholder="nombre@empresa.com" size="24"></td>
+        <td>{% if not yo %}<select form="f-{{ loop.index }}" name="rol">{% for k, v in roles.items() %}<option value="{{ k }}" {{ 'selected' if (x.rol or 'analista') == k }}>{{ v }}</option>{% endfor %}</select>
+            {% else %}{{ roles[x.rol] if x.rol in roles else 'Administrador' }}{% endif %}</td>
+        <td>{% if x.rol == 'analista' %}<select form="f-{{ loop.index }}" name="jrt"><option value="">— sin JRT —</option>
+              {% for j in jrts %}<option value="{{ j.usuario }}" {{ 'selected' if x.jrt == j.usuario }}>{{ j.nombre or j.usuario }}{{ '' if j.mail else ' (sin mail)' }}</option>{% endfor %}</select>
+            {% elif x.rol == 'jrt' %}<span class="suave">{% set n = usuarios | selectattr('jrt', 'equalto', x.usuario) | list %}{{ n | length }} analista(s)</span>{% endif %}</td>
+        <td><form method="post" id="f-{{ loop.index }}"><input type="hidden" name="accion" value="datos"><input type="hidden" name="usuario" value="{{ x.usuario }}">
+            <button class="chico">Guardar</button></form></td>
         <td>{{ 'Activo' if x.activo else 'Desactivado' }}</td><td>{{ x.ultimo_ingreso or '—' }}</td>
-        <td class="acciones">{% if x.usuario != u.usuario %}
+        <td class="acciones">{% if not yo %}
           <form method="post"><input type="hidden" name="usuario" value="{{ x.usuario }}">
             <button name="accion" value="blanquear" class="chico">Nueva contraseña</button>
             {% if x.activo %}<button name="accion" value="desactivar" class="chico">Desactivar</button>
@@ -31,6 +35,9 @@
     {% endfor %}
     </tbody>
   </table>
+  <p class="suave">Mails de Liberaciones: van <b>al JRT</b> con <b>copia a sus analistas</b> (el JRT de cada analista se elige acá).
+    Si un analista pide la liberación, va a <b>su</b> JRT con copia a él y a sus compañeros (los analistas de ese JRT).
+    Los <b>administradores</b> con mail van en copia de <b>todos</b> los mails. Cambiá el rol a JRT primero y después asignáselo a los analistas.</p>
   </div>
 </div>
 <div class="tarjeta">
@@ -43,8 +50,9 @@
       <option value="analista">Analista (todo lo operativo; en Liberaciones solicita)</option>
       <option value="jrt">JRT (como analista + aprueba los desbloqueos)</option>
       <option value="admin">Administrador (todo, también usuarios)</option></select></label>
-    <label id="nuevo-t" hidden>Transporte<select name="transporte_id"><option value="">—</option>
-      {% for t in transportes %}<option value="{{ t.id }}">{{ t.nombre }}</option>{% endfor %}</select></label>
+    <label>Mail<input name="mail" type="email" placeholder="maria.gomez@empresa.com"></label>
+    <label>JRT <span class="suave">(si es analista)</span><select name="jrt"><option value="">—</option>
+      {% for j in jrts %}<option value="{{ j.usuario }}">{{ j.nombre or j.usuario }}</option>{% endfor %}</select></label>
     <button class="primario">Crear</button>
   </form>
 </div>
