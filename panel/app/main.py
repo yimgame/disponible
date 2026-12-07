@@ -18,7 +18,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, choferes, crono, db, gcg_api, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, db, gcg_api, incidencias, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -39,6 +39,7 @@ def _inicio():
     registro.iniciar()
     choferes.iniciar()
     liberaciones.iniciar()
+    incidencias.iniciar()
     secretos.iniciar()
     auth.iniciar()
     respaldo.iniciar()
@@ -500,6 +501,12 @@ def api_registro(req: Request, desde: str = "", hasta: str = "", transporte_id: 
                            accion, texto)
 
 
+@app.get(PREFIJO + "/api/crono/{cid}/incidencias")
+def api_crono_incidencias(req: Request, cid: int):
+    _requiere(req, "gestion")
+    return {"ok": True, "incidencias": incidencias.de_carga(cid), "tipos": incidencias.TIPOS}
+
+
 @app.get(PREFIJO + "/api/crono/{cid}/candidatas")
 def api_crono_candidatas(req: Request, cid: int):
     _requiere(req, "gestion")
@@ -521,6 +528,11 @@ async def api_crono_accion(req: Request, cid: int, accion: str):
             return {"ok": True, "fila": crono.quitar(cid, u["usuario"])}
         if accion == "editar":
             return {"ok": True, "fila": crono.editar(cid, b.get("campos") or {}, u["usuario"])}
+        if accion == "incidencia":                 # analista / JRT: incidencia de la carga → mail a los admin
+            try:
+                return {"ok": True, "incidencia": incidencias.crear(cid, b.get("tipo"), b.get("detalle"), u["usuario"], u["rol"], u.get("nombre") or "")}
+            except ValueError as e:
+                return _err(e)
         if accion == "transporte":                 # el analista le da la carga a un transporte (o se la saca)
             return {"ok": True, "fila": crono.asignar_transporte(cid, _int(b.get("transporte_id")) or None, u["usuario"])}
     except logica.Error as e:

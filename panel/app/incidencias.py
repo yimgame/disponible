@@ -1,0 +1,61 @@
+"""Incidencias de una carga del crono (2026-12-07): el analista o el JRT cuenta qué pasó (la unidad no se presentó,
+rotura, demora, documentación…) y se manda por mail a los administradores con los datos de la carga, transporte, unidad
+y chofer. Queda guardada y en el Registro.
+"""
+from contextlib import closing
+
+from . import crono, db, mail, registro
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS incidencias (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, creado TEXT NOT NULL, usuario TEXT, rol TEXT, crono_id INTEGER, carga TEXT,
+    base TEXT, transporte TEXT, unidad TEXT, chofer TEXT, dni TEXT, tipo TEXT, detalle TEXT, mail TEXT);
+"""
+TIPOS = ["Unidad no se presentó", "Llegó tarde / demora", "Rotura de la unidad", "Problema con el chofer",
+         "Documentación / bloqueo", "Temperatura / cámara", "Faltante o daño de mercadería", "Otro"]
+
+
+def iniciar():
+    with closing(db.con()) as c, c:
+        c.executescript(ESQUEMA)
+
+
+def crear(cid, tipo, detalle, usuario, rol, nombre=""):
+    f = crono.obtener(cid)
+    detalle = (detalle or "").strip()
+    if len(detalle) < 5:
+        raise ValueError("Contá qué pasó (el motivo / detalle).")
+    tipo = tipo if tipo in TIPOS else "Otro"
+    unidad = " + ".join(x for x in (f.get("tractor"), f.get("semi")) if x and x.strip() not in ("-", "--"))
+    fila = {"creado": db.ahora_iso(), "usuario": usuario, "rol": rol, "crono_id": cid, "carga": f["carga"], "base": f["base"],
+            "transporte": f.get("transporte") or "", "unidad": unidad, "chofer": f.get("chofer") or "", "dni": f.get("dni") or "",
+            "tipo": tipo, "detalle": detalle[:2000]}
+    iniciar()
+    with closing(db.con()) as c, c:
+        fila["id"] = c.execute(f"INSERT INTO incidencias ({', '.join(fila)}) VALUES ({', '.join('?' * len(fila))})",
+                               list(fila.values())).lastrowid
+    e = mail.e
+    filas = [("Carga", f["carga"]), ("Base", f["base"]), ("Presentación", f"{f.get('fecha_p') or ''} {f.get('hora_p') or ''}"),
+             ("Cliente / entregas", f.get("cliente")), ("Pallets / temp.", f"{f.get('pl') or ''} pl · {f.get('temp') or ''}"),
+             ("Transporte", fila["transporte"]), ("Unidad", unidad), ("Chofer", " · DNI ".join(x for x in (fila["chofer"], fila["dni"]) if x))]
+    tabla = "".join(f'<tr><td style="padding:3px 12px 3px 0;color:#555;vertical-align:top">{e(k)}</td><td><b>{e(str(v or "—"))}</b></td></tr>' for k, v in filas)
+    cuerpo = f"""<div style="font-family:Arial,sans-serif;font-size:14px">
+<p><b>{e(nombre or usuario)}</b> informó una incidencia: <b style="color:#b3261e">{e(tipo)}</b></p>
+<table style="border-collapse:collapse">{tabla}</table>
+<h3 style="margin:14px 0 4px;font-size:15px">Detalle</h3><p style="white-space:pre-wrap;margin:0">{e(fila['detalle'])}</p></div>"""
+    texto = f"Incidencia: {tipo}\n" + "\n".join(f"{k}: {v or '—'}" for k, v in filas) + f"\n\nDetalle:\n{fila['detalle']}\n\nInformó: {nombre or usuario}"
+    para = mail.admins()
+    err = mail.enviar(para, f"Incidencia carga {f['carga']} ({f['base']}): {tipo}", cuerpo, texto) if para else \
+        "No hay administradores con mail (⚙ → Usuarios)."
+    estado_mail = err or f"enviado a {', '.join(para)}"
+    with closing(db.con()) as c, c:
+        c.execute("UPDATE incidencias SET mail=? WHERE id=?", (estado_mail[:300], fila["id"]))
+    registro.anotar("incidencia", usuario, rol, (f.get("transporte_id"), f.get("transporte")), patente=unidad or None,
+                    carga=f["carga"], base=f["base"], tipo=tipo, motivo=fila["detalle"][:300], mail=estado_mail[:200])
+    return {**fila, "mail": estado_mail, "mail_ok": not err}
+
+
+def de_carga(cid):
+    iniciar()
+    with closing(db.con()) as c:
+        return [dict(r) for r in c.execute("SELECT * FROM incidencias WHERE crono_id=? ORDER BY creado DESC", (cid,))]

@@ -95,6 +95,18 @@
   </form>
 </dialog>
 
+<dialog id="d-incid" style="width:min(40rem,calc(100vw - 32px))">
+  <form method="dialog" id="i-form">
+    <h2 style="margin-top:0">⚠ Incidencia · carga <span id="i-carga"></span></h2>
+    <div id="i-datos" class="suave" style="display:grid;grid-template-columns:auto 1fr;gap:.15rem .8rem;margin-bottom:.6rem"></div>
+    <label>Qué pasó <select id="i-tipo"></select></label>
+    <label style="display:block;margin-top:.4rem">Motivo / detalle <textarea id="i-detalle" rows="4" maxlength="2000" style="width:100%" placeholder="Contá qué pasó: horario, con quién hablaste, qué se hizo…"></textarea></label>
+    <p class="suave" id="i-previas" style="margin:.4rem 0 0"></p>
+    <p class="suave" style="margin:.4rem 0 0">Se manda por mail a los <b>administradores</b> y queda en el Registro.</p>
+    <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="i-ok" value="ok">✉ Enviar incidencia</button></div>
+  </form>
+</dialog>
+
 <dialog id="d-alias">
   <form method="dialog">
     <h2 style="margin-top:0">Vincular transporte</h2>
@@ -190,7 +202,7 @@ function pintar() {
   cuerpo.innerHTML = FILAS.map((f) => {
     const acc = GESTION ? (f.facturada ? "" : f.uso_id ? `<button type="button" data-quitar="${f.id}" title="Quitar la unidad (vuelve al disponible; la carga sigue del transporte)">✖ unidad</button>`
       : `<button type="button" data-transporte="${f.id}" title="Darle la carga a un transporte">🚚</button><button type="button" class="pri" data-asignar="${f.id}" title="Elegir la unidad del disponible">Unidad</button>`)
-      + `<button type="button" data-editar="${f.id}" title="Editar">✏</button>` : "";
+      + `<button type="button" data-editar="${f.id}" title="Editar">✏</button><button type="button" data-incidencia="${f.id}" title="Informar una incidencia (mail a los administradores)">⚠</button>` : "";
     const celdas = COLUMNAS.map((c) => {
       let v = f[c.campo] ?? "";
       if (c.campo === "transporte") {
@@ -254,6 +266,34 @@ $("b-mail-tte").onclick = async () => {
   } catch (er) { alert(er.message); }
 };
 
+// ------------------------------------------------------------------ incidencia de la carga → mail a los admin
+async function abrirIncidencia(id) {
+  const f = FILAS.find((x) => x.id === id); if (!f) return;
+  ACTUAL = id;
+  $("i-carga").textContent = f.carga;
+  const eq = [f.tractor, f.semi].filter((x) => !vacia(x)).join(" + ");
+  const datos = [["Base", f.base], ["Presentación", `${f.fecha_p || ""} ${f.hora_p || ""}`], ["Cliente", f.cliente], ["Pallets / temp.", `${f.pl || ""} pl · ${f.temp || ""}`],
+    ["Transporte", f.transporte], ["Unidad", eq], ["Chofer", [f.chofer, f.dni && "DNI " + f.dni].filter(Boolean).join(" · ")]];
+  $("i-datos").innerHTML = datos.map(([k, v]) => `<span>${esc(k)}</span><b style="color:var(--fg)">${esc(String(v || "").trim() || "—")}</b>`).join("");
+  $("i-detalle").value = ""; $("i-previas").textContent = "";
+  try {
+    const d = await api(`/api/crono/${id}/incidencias`);
+    $("i-tipo").innerHTML = d.tipos.map((t) => `<option>${esc(t)}</option>`).join("");
+    if (d.incidencias.length) $("i-previas").textContent = `Ya tiene ${d.incidencias.length} incidencia(s): ` + d.incidencias.map((x) => `${x.creado.slice(8, 10)}/${x.creado.slice(5, 7)} ${x.creado.slice(11, 16)} ${x.tipo} (${x.usuario})`).join(" · ");
+  } catch (er) { alert(er.message); return; }
+  $("d-incid").showModal(); $("i-detalle").focus();
+}
+$("i-ok").onclick = async (e) => {
+  e.preventDefault();
+  if ($("i-detalle").value.trim().length < 5) { alert("Contá qué pasó (el motivo / detalle)."); return; }
+  $("i-ok").disabled = true;
+  try {
+    const r = await api(`/api/crono/${ACTUAL}/incidencia`, { tipo: $("i-tipo").value, detalle: $("i-detalle").value });
+    $("d-incid").close();
+    estado(r.incidencia.mail_ok ? `⚠ Incidencia de la carga ${r.incidencia.carga} enviada (${r.incidencia.mail})` : `⚠ Incidencia guardada, pero el mail no salió: ${r.incidencia.mail}`, !r.incidencia.mail_ok);
+  } catch (er) { alert(er.message); } finally { $("i-ok").disabled = false; }
+};
+
 // ------------------------------------------------------------------ asignar / quitar / editar
 let CAND = [];
 $("t-crono").addEventListener("click", async (e) => {
@@ -263,6 +303,7 @@ $("t-crono").addEventListener("click", async (e) => {
     if (!confirm("¿Quitar la unidad asignada? Vuelve al disponible.")) return;
     try { await api(`/api/crono/${t.dataset.quitar}/quitar`, {}); ver(); } catch (er) { alert(er.message); }
   } else if (t.dataset.editar) abrirEditar(Number(t.dataset.editar));
+  else if (t.dataset.incidencia) abrirIncidencia(Number(t.dataset.incidencia));
   else if (t.dataset.transporte) {
     ACTUAL = Number(t.dataset.transporte); const f = FILAS.find((x) => x.id === ACTUAL);
     $("tr-carga").textContent = f.carga; $("tr-tte").value = f.transporte_id || ""; $("d-transporte").showModal();

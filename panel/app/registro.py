@@ -27,7 +27,7 @@ ACCIONES = {
     "reasigno_unidad": "Reasignó la carga a otra unidad", "edito_chofer": "Editó datos del chofer (celular)",
     "reconsulto_gcg": "Volvió a consultar GCG", "solicito_desbloqueo": "Solicitó el desbloqueo",
     "aprobo_desbloqueo": "Aprobó el desbloqueo (JRT)", "rechazo_desbloqueo": "Rechazó el desbloqueo (JRT)",
-    "mando_mail_transporte": "Mandó el crono por mail al transporte", "agrego_bloqueo": "Agregó un bloqueo manual", "quito_bloqueo": "Quitó un bloqueo manual",
+    "mando_mail_transporte": "Mandó el crono por mail al transporte", "incidencia": "Informó una incidencia de la carga", "agrego_bloqueo": "Agregó un bloqueo manual", "quito_bloqueo": "Quitó un bloqueo manual",
     "facturada": "Marcó facturada", "no_facturada": "Quitó facturada", "edito_carga": "Editó la carga",
     "borro_carga": "Borró la carga", "importo_crono": "Cargó / actualizó el crono",
 }
