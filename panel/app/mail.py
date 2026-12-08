@@ -124,13 +124,13 @@ e = html.escape
 # {transporte} {patentes} {chofer} {motivo} {aviso}.
 PLANTILLAS = {
     "transporte": {
-        "titulo": "Crono al transporte", "vars": "{base} {empresa} {cantidad} {rango} {fecha} {usuario}",
+        "titulo": "Crono al transporte", "vars": "{base} {empresa} {cantidad} {cargas} {rango} {fecha} {usuario}",
         "asunto": "Cronograma de cargas {base} {rango} · {empresa}",
         "cuerpo": "Estimados,\n\nLes enviamos el cronograma de cargas asignadas en {base} {rango} ({cantidad} cargas). El detalle está a continuación.\n\n"
                   "Ante cualquier consulta quedamos a disposición.\n\nSaludos cordiales,\n{usuario}"},
     "custodia": {
-        "titulo": "Cargas a la empresa de custodia", "vars": "{base} {empresa} {cantidad} {fecha} {usuario}",
-        "asunto": "Cargas con custodia {base} · {empresa} · {fecha}",
+        "titulo": "Cargas a la empresa de custodia", "vars": "{base} {empresa} {cantidad} {cargas} {fecha} {usuario}",
+        "asunto": "Cargas con custodia {base} · {empresa} · {fecha} · {cargas}",
         "cuerpo": "Estimados,\n\nLes enviamos las cargas que requieren custodia en {base} ({cantidad}). El detalle está a continuación y en el Excel adjunto.\n\n"
                   "Los servicios de custodia son siempre hasta 150 km. Los servicios de más km requieren autorización del JRT.\n\n"
                   "Ante cualquier consulta quedamos a disposición.\n\nSaludos cordiales,\n{usuario}"},
@@ -141,16 +141,32 @@ PLANTILLAS = {
 }
 
 
+MESES = ("Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre")
+
+
+def fecha_larga(iso):
+    """2026-12-08 → «8 de Diciembre 2026» (si no es una fecha ISO, la deja como está)."""
+    s = str(iso or "")
+    if len(s) >= 10 and s[4] == "-" and s[7] == "-" and s[:4].isdigit():
+        return f"{int(s[8:10])} de {MESES[int(s[5:7]) - 1]} {s[:4]}"
+    return s
+
+
 def plantilla(tipo, **valores):
-    """(asunto, html del texto, texto plano) con las variables reemplazadas (las desconocidas quedan como están)."""
+    """(asunto, html del texto, texto plano) con las variables reemplazadas (las desconocidas quedan como están).
+    {fecha} sale larga («8 de Diciembre 2026»)."""
     p = PLANTILLAS[tipo]
+    if "fecha" in valores:
+        valores["fecha"] = fecha_larga(valores["fecha"])
     asunto = secretos.get(f"plantilla_{tipo}_asunto") or p["asunto"]
     cuerpo = secretos.get(f"plantilla_{tipo}_cuerpo") or p["cuerpo"]
     def poner(t):
         for k, v in valores.items():
             t = t.replace("{" + k + "}", str(v if v is not None else ""))
         return t
-    asunto, cuerpo = poner(asunto).replace("\n", " ").strip()[:250], poner(cuerpo).strip()
+    asunto, cuerpo = poner(asunto).replace("\n", " ").strip(), poner(cuerpo).strip()
+    if len(asunto) > 250:
+        asunto = asunto[:240].rsplit(",", 1)[0] + " y otras"
     parrafos = "".join(f"<p style=\"margin:0 0 10px\">{e(x).replace(chr(10), '<br>')}</p>" for x in cuerpo.split("\n\n") if x.strip())
     return asunto, parrafos, cuerpo
 
