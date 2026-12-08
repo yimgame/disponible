@@ -942,9 +942,14 @@ async def api_crono_mail(req: Request):
                                               cargas=", ".join(dict.fromkeys(f["carga"] for f in filas)),
                                               base=", ".join(sorted({f["base"] for f in filas if f.get("base")})) or (b.get("base") or ""),
                                               usuario=u.get("nombre") or u["usuario"])
-    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{mail.tabla_html([("base", "BASE")] + cols, filas)}'
+    link = mail.enlace(f"/cargar?t={t['token']}") if t.get("token") else ""
+    boton = (f'<p style="margin:14px 0"><a href="{link}" style="background:#1f6f4a;color:#fff;padding:9px 16px;border-radius:6px;'
+             f'text-decoration:none;font-weight:bold">Ver y cargar en el Disponible</a></p>'
+             f'<p style="font-size:12px;color:#666">Tu link: <a href="{link}">{link}</a> — ahí ves estas cargas (pestaña Crono), '
+             f'cargás tus unidades disponibles y le mandás a cada chofer su carga.</p>') if link else ""
+    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{boton}{mail.tabla_html([("base", "BASE")] + cols, filas)}'
               f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')
-    txt = intro_txt + "\n\n" + "\t".join(["BASE"] + [tt for _, tt in cols]) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c in ["base"] + [c for c, _ in cols]) for f in filas)
+    txt = intro_txt + (f"\n\nTu link del Disponible: {link}" if link else "") + "\n\n" + "\t".join(["BASE"] + [tt for _, tt in cols]) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c in ["base"] + [c for c, _ in cols]) for f in filas)
     err = mail.enviar(para, asunto, cuerpo, txt)
     if err:
         return _err(err)

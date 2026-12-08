@@ -301,10 +301,14 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
 
 
 def del_transporte(transporte_id, dias_atras=3, dias_adelante=10):
-    """Lo que ve el transporte en su link: solo sus cargas (de unos días atrás en adelante)."""
+    """Lo que ve el transporte en su link: solo sus cargas."""
+    # Las pendientes (no facturadas) se ven aunque la fecha de carga ya haya pasado: siguen en el crono hasta que se
+    # facturan o van al Histórico. Las facturadas, solo las de los últimos días.
     hoy = date.fromisoformat(db.hoy())
-    return listar(None, (hoy - timedelta(days=dias_atras)).isoformat(), (hoy + timedelta(days=dias_adelante)).isoformat(),
-                  transporte_id=transporte_id, sin_fecha=False)["filas"]
+    corte = (hoy - timedelta(days=dias_atras)).isoformat()
+    filas = listar(None, (hoy - timedelta(days=90)).isoformat(), (hoy + timedelta(days=dias_adelante)).isoformat(),
+                   transporte_id=transporte_id, sin_fecha=False)["filas"]
+    return [f for f in filas if not f["facturada"] or (f["fecha_p_iso"] or "") >= corte]
 
 
 # ------------------------------------------------------------------ cross docking (2026-12-08)
