@@ -47,6 +47,16 @@
   <div class="res"></div>
 </section>
 
+<section class="card" id="jd">
+  <h2>5 · Custodias JD</h2>
+  <p class="suave">El exporte de JD con <b>Nº de carga</b> (columna A, «viaje») y <b>Referencia</b> (columna D = la custodia). Completa la custodia
+    de las cargas que ya están en el <a href="{{ P }}/crono">Crono</a>; las que no están se ignoran. Lo actualizan a cualquier hora: se puede subir
+    las veces que haga falta. Queda en el Registro.</p>
+  <div class="filtros"><label>Archivo (.xlsx, .csv) <input type="file" accept=".xlsx,.xls,.csv"></label>
+    <button type="button" class="revisar">🔍 Revisar</button><button type="button" class="pri importar" disabled>⬆ Importar</button></div>
+  <div class="res"></div>
+</section>
+
 <p class="suave">Los <b>documentos críticos</b> del semáforo y la <b>API key de GCG</b> se configuran en <a href="{{ P }}/gcg">GCG</a>.</p>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
@@ -138,5 +148,45 @@ document.querySelectorAll(".imp").forEach((sec) => {
   $(".revisar").onclick = () => correr(true);
   $(".importar").onclick = () => { if (confirm("¿Importar a la base?")) correr(false); };
 });
+
+// 5 · Custodias JD: A = Nº carga (viaje), D = Referencia (la custodia). Se mandan solo los pares con custodia.
+(() => {
+  const sec = document.getElementById("jd"), $ = (q) => sec.querySelector(q);
+  let pares = null, leidas = 0, nombre = "";
+  $("input[type=file]").onchange = () => { pares = null; $(".importar").disabled = true; $(".res").innerHTML = ""; };
+  async function leerJD(a) {
+    const wb = XLSX.read(await a.arrayBuffer(), { dense: true });
+    const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+    let iC = 0, iR = 3, desde = 0;          // por título (carga/viaje, referencia/custodia); si no hay, A y D
+    for (let k = 0; k < Math.min(10, filas.length); k++) {
+      const t = filas[k].map((x) => String(x).toLowerCase());
+      const c = t.findIndex((x) => /carga|viaje/.test(x)), r = t.findIndex((x) => /referencia|custodia/.test(x));
+      if (c >= 0 && r >= 0) { iC = c; iR = r; desde = k + 1; break; }
+    }
+    leidas = filas.length - desde; nombre = a.name;
+    return filas.slice(desde).map((f) => [f[iC], String(f[iR] ?? "").trim()]).filter(([c, r]) => String(c).trim() && r && r !== "-" && r !== "--");
+  }
+  async function correr(simular) {
+    const a = $("input[type=file]").files[0];
+    if (!a) { $(".res").innerHTML = '<p class="error">Elegí el archivo.</p>'; return; }
+    $(".res").innerHTML = '<p class="vacio">Procesando…</p>'; $(".revisar").disabled = $(".importar").disabled = true;
+    try {
+      pares = pares || await leerJD(a);
+      if (!pares.length) throw new Error(`El archivo trae ${leidas} cargas pero ninguna con custodia (la columna Referencia está vacía).`);
+      const r = await fetch(`${P}/api/crono/custodias`, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ pares, simular }) });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || !d.ok) throw new Error(d.error || d.detail || "error " + r.status);
+      const muestra = (d.muestra || []).slice(0, 30).map((m) => `<li><b>${esc(m.carga)}</b> (${esc(m.base)}): ${esc(m.antes || "—")} → <b>${esc(m.ahora)}</b></li>`).join("");
+      $(".res").innerHTML = `<p class="aviso">${simular ? "Revisión (todavía no se guardó nada)" : "✔ Importado"}: ${leidas} cargas en el archivo,
+        <b>${d.en_archivo}</b> con custodia · ${d.coinciden} están en el crono (${d.sin_crono} no) · <b>${d.cambian}</b> ${simular ? "cambian" : "actualizadas"}</p>`
+        + (simular && muestra ? `<ul class="suave">${muestra}${d.cambian > 30 ? "<li>…</li>" : ""}</ul>` : "") + `<p class="suave">${esc(nombre)}</p>`;
+      $(".importar").disabled = !simular || !d.cambian;
+    } catch (e) { $(".res").innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+    $(".revisar").disabled = false;
+  }
+  $(".revisar").onclick = () => correr(true);
+  $(".importar").onclick = () => { if (confirm("¿Aplicar las custodias al crono?")) correr(false); };
+})();
 </script>
 {% endblock %}
