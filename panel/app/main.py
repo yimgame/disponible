@@ -806,11 +806,12 @@ async def api_custodias_mail(req: Request):
         except (ValueError, TypeError):
             return _err("El Excel adjunto no es válido.")
     cols = [("base", "BASE")] + [(c, t) for c, t, _ in crono.COLUMNAS]
-    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px"><p>Hola {mail.e(e["nombre"])}, estas son las cargas con custodia '
-              f'({len(filas)}):</p>{mail.tabla_html(cols, filas)}<p style="color:#666;font-size:12px">Enviado por '
-              f'{mail.e(u.get("nombre") or u["usuario"])} desde el Disponible de unidades.</p></div>')
-    txt = "\t".join(t for _, t in cols) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c, _ in cols) for f in filas)
-    err = mail.enviar(para, f"Cargas con custodia · {e['nombre']} · {db.hoy()}", cuerpo, txt, adjuntos=adjuntos)
+    asunto, intro, intro_txt = mail.plantilla("custodia", empresa=e["nombre"], cantidad=len(filas), fecha=db.hoy(),
+                                              usuario=u.get("nombre") or u["usuario"])
+    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{mail.tabla_html(cols, filas)}'
+              f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')
+    txt = intro_txt + "\n\n" + "\t".join(t for _, t in cols) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c, _ in cols) for f in filas)
+    err = mail.enviar(para, asunto, cuerpo, txt, adjuntos=adjuntos)
     if err:
         return _err(err)
     custodias.marcar_enviado(ids, u["usuario"], ", ".join(para))
@@ -871,14 +872,22 @@ def mail_pagina(req: Request, msg: str = "", error: str = ""):
     u = _requiere(req, "gestion")
     inf = secretos.info("mail_clave") or {}
     return plantillas.TemplateResponse(req, "mail.html", {"u": u, "c": mail.config(), "msg": msg, "error": error,
-                                                          "admin": "usuarios" in u["puede"], "clave_info": inf})
+                                                          "admin": "usuarios" in u["puede"], "clave_info": inf,
+                                                          "plantillas": mail.plantillas_actuales()})
 
 
 @app.post(PREFIJO + "/mail")
 async def mail_post(req: Request):
     _mismo_origen(req)
-    u = _requiere(req, "usuarios")
     f = {k: str(v) for k, v in (await req.form()).items()}
+    if f.get("accion") == "plantilla":               # los textos de los mails los puede ajustar cualquier analista
+        u = _requiere(req, "gestion")
+        try:
+            mail.guardar_plantilla(f.get("tipo"), f.get("asunto"), f.get("cuerpo"), u["usuario"], f.get("restaurar") == "1")
+        except ValueError as e:
+            return RedirectResponse(f"{PREFIJO}/mail?error={quote(str(e))}#plantillas", 303)
+        return RedirectResponse(f"{PREFIJO}/mail?msg={quote('Plantilla guardada: se usa en el próximo mail.')}#plantillas", 303)
+    u = _requiere(req, "usuarios")
     if f.get("accion") == "probar":
         err = mail.enviar(f.get("para") or mail.config()["mail_de"], "Prueba de mail · Disponible de unidades",
                           "<p>Si te llegó este mail, el envío desde el Disponible funciona. ✔</p>", "Si te llegó este mail, el envío funciona.")
@@ -926,11 +935,12 @@ async def api_crono_mail(req: Request):
     cols = [(c, tt) for c, tt, _ in crono.COLUMNAS]
     d0, d1 = b.get("desde") or "", b.get("hasta") or ""
     rango = f"del {d0[8:10]}/{d0[5:7]} al {d1[8:10]}/{d1[5:7]}" if d0 and d1 else ""
-    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px"><p>Hola {mail.e(t["nombre"])}, estas son sus cargas {rango}'
-              f' ({len(filas)}):</p>{mail.tabla_html([("base", "BASE")] + cols, filas)}'
-              f'<p style="color:#666;font-size:12px">Enviado por {mail.e(u.get("nombre") or u["usuario"])} desde el Disponible de unidades.</p></div>')
-    txt = "\t".join(["BASE"] + [tt for _, tt in cols]) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c in ["base"] + [c for c, _ in cols]) for f in filas)
-    err = mail.enviar(para, f"Cronograma de cargas {rango} · {t['nombre']}", cuerpo, txt)
+    asunto, intro, intro_txt = mail.plantilla("transporte", empresa=t["nombre"], cantidad=len(filas), rango=rango, fecha=db.hoy(),
+                                              usuario=u.get("nombre") or u["usuario"])
+    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{mail.tabla_html([("base", "BASE")] + cols, filas)}'
+              f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')
+    txt = intro_txt + "\n\n" + "\t".join(["BASE"] + [tt for _, tt in cols]) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c in ["base"] + [c for c, _ in cols]) for f in filas)
+    err = mail.enviar(para, asunto, cuerpo, txt)
     if err:
         return _err(err)
     registro.anotar("mando_mail_transporte", u["usuario"], u["rol"], t, base=b.get("base") or None, cargas=len(filas),

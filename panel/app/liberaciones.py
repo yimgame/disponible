@@ -118,13 +118,13 @@ def texto(r):
     return "\n".join(l)
 
 
-def html_mail(r, intro):
+def html_mail(r, intro, intro_html=None):
     e = mail.e
     docs = "".join(f"<p style='margin:8px 0 2px'><b>{e(q)}</b></p>" + ("<ul style='margin:0'>" + "".join(f"<li>{e(d)}</li>" for d in ds) + "</ul>" if ds else "")
                    for q, ds in _docs(r.get("gcg")))
     url = mail.enlace(f"/panel/liberaciones?id={r['id']}")
     return f"""<div style="font-family:Arial,sans-serif;font-size:14px">
-<p>{e(intro)}</p>
+{intro_html or f"<p>{e(intro)}</p>"}
 <table style="border-collapse:collapse">
 <tr><td style="padding:2px 10px 2px 0;color:#555">Transporte</td><td><b>{e(r['transporte'] or '')}</b></td></tr>
 <tr><td style="padding:2px 10px 2px 0;color:#555">Puesta disponible</td><td>{e(r['creado'][:16].replace('T', ' '))}</td></tr>
@@ -165,7 +165,11 @@ def _avisar_jrt(r, intro, asunto, usuario=None):
         with closing(db.con()) as c, c:
             c.execute("UPDATE liberaciones SET mail=? WHERE id=?",
                       ((err or f"enviado a {', '.join(para)}" + (f" (cc {', '.join(cc)})" if cc else ""))[:300], r["id"]))
-    mail.enviar_luego(para, asunto, html_mail(r, intro), texto(r), al_terminar=anotar, cc=cc)
+    asunto_p, intro_html, intro_txt = mail.plantilla(
+        "desbloqueo", aviso=intro, aviso_corto=asunto.split(":")[0], transporte=r.get("transporte") or "", patentes=r.get("patentes") or "",
+        chofer=" ".join(x for x in ((r.get("chofer_nombre") or "").strip(), f"DNI {r['chofer_dni']}" if r.get("chofer_dni") else "") if x),
+        motivo=r.get("motivo") or "", fecha=db.hoy(), usuario=usuario or "Disponible de unidades")
+    mail.enviar_luego(para, asunto_p, html_mail(r, intro, intro_html), intro_txt + "\n\n" + texto(r), al_terminar=anotar, cc=cc)
     return "enviando"
 
 

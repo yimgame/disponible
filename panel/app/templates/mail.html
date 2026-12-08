@@ -15,6 +15,25 @@
      {% if c.mail_jrt %}Además: <b>{{ c.mail_jrt }}</b>{% endif %}</p>
 </section>
 
+<section class="card" id="plantillas">
+  <h2>Textos de los mails</h2>
+  <p class="suave">El texto va arriba; debajo se agrega solo el detalle (la tabla del crono, o los datos de la unidad y sus documentos).
+    Las palabras entre llaves se reemplazan al mandar. Un renglón en blanco separa párrafos.</p>
+  {% for tipo, p in plantillas.items() %}
+  <form method="post" class="plantilla">
+    <input type="hidden" name="accion" value="plantilla"><input type="hidden" name="tipo" value="{{ tipo }}">
+    <h3>{{ p.titulo }} {% if p.propia %}<span class="chip ok">personalizada</span>{% else %}<span class="chip na">texto por defecto</span>{% endif %}</h3>
+    <label>Asunto <input name="asunto" value="{{ p.asunto_actual }}" maxlength="250" style="width:100%"></label>
+    <label>Texto <textarea name="cuerpo" rows="8" maxlength="4000" style="width:100%">{{ p.cuerpo_actual }}</textarea></label>
+    <p class="suave">Variables: <code>{{ p.vars }}</code></p>
+    <div class="acc"><button class="pri">Guardar</button>
+      {% if p.propia %}<button name="restaurar" value="1" onclick="return confirm('¿Volver al texto por defecto?')">Restaurar texto por defecto</button>{% endif %}</div>
+  </form>
+  {% endfor %}
+</section>
+<style>.plantilla { border-top: 1px solid var(--line); padding-top: .8rem; margin-top: .8rem; display: grid; gap: .4rem; }
+.plantilla h3 { margin: 0; font-size: 1rem; } .plantilla textarea { font: inherit; }</style>
+
 {% if admin %}
 <section class="card">
   <h2>Cuenta de envío (SMTP)</h2>

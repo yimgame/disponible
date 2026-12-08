@@ -118,6 +118,63 @@ def enviar_luego(para, asunto, cuerpo_html, cuerpo_texto=None, al_terminar=None,
 e = html.escape
 
 
+# ------------------------------------------------------------------ plantillas de los mails (2026-12-08)
+# Asunto y texto de cada mail, editables en ⚙ → ✉ Mail. El detalle (tabla del crono / datos de la unidad y documentos)
+# se agrega solo debajo del texto. Variables: {empresa} {cantidad} {rango} {fecha} {usuario} y, en desbloqueo,
+# {transporte} {patentes} {chofer} {motivo} {aviso}.
+PLANTILLAS = {
+    "transporte": {
+        "titulo": "Crono al transporte", "vars": "{empresa} {cantidad} {rango} {fecha} {usuario}",
+        "asunto": "Cronograma de cargas {rango} · {empresa}",
+        "cuerpo": "Estimados,\n\nLes enviamos el cronograma de cargas asignadas {rango} ({cantidad} cargas). El detalle está a continuación.\n\n"
+                  "Ante cualquier consulta quedamos a disposición.\n\nSaludos cordiales,\n{usuario}"},
+    "custodia": {
+        "titulo": "Cargas a la empresa de custodia", "vars": "{empresa} {cantidad} {fecha} {usuario}",
+        "asunto": "Cargas con custodia · {empresa} · {fecha}",
+        "cuerpo": "Estimados,\n\nLes enviamos las cargas que requieren custodia ({cantidad}). El detalle está a continuación y en el Excel adjunto.\n\n"
+                  "Ante cualquier consulta quedamos a disposición.\n\nSaludos cordiales,\n{usuario}"},
+    "desbloqueo": {
+        "titulo": "Desbloqueo (aviso al JRT)", "vars": "{aviso} {aviso_corto} {transporte} {patentes} {chofer} {motivo} {fecha} {usuario}",
+        "asunto": "{aviso_corto}: {patentes} ({transporte})",
+        "cuerpo": "Estimados,\n\n{aviso}\n\nA continuación el detalle de la unidad y los documentos en GCG.\n\nSaludos cordiales,\n{usuario}"},
+}
+
+
+def plantilla(tipo, **valores):
+    """(asunto, html del texto, texto plano) con las variables reemplazadas (las desconocidas quedan como están)."""
+    p = PLANTILLAS[tipo]
+    asunto = secretos.get(f"plantilla_{tipo}_asunto") or p["asunto"]
+    cuerpo = secretos.get(f"plantilla_{tipo}_cuerpo") or p["cuerpo"]
+    def poner(t):
+        for k, v in valores.items():
+            t = t.replace("{" + k + "}", str(v if v is not None else ""))
+        return t
+    asunto, cuerpo = poner(asunto).replace("\n", " ").strip()[:250], poner(cuerpo).strip()
+    parrafos = "".join(f"<p style=\"margin:0 0 10px\">{e(x).replace(chr(10), '<br>')}</p>" for x in cuerpo.split("\n\n") if x.strip())
+    return asunto, parrafos, cuerpo
+
+
+def plantillas_actuales():
+    return {t: {**p, "asunto_actual": secretos.get(f"plantilla_{t}_asunto") or p["asunto"],
+                "cuerpo_actual": secretos.get(f"plantilla_{t}_cuerpo") or p["cuerpo"],
+                "propia": bool(secretos.get(f"plantilla_{t}_asunto") or secretos.get(f"plantilla_{t}_cuerpo"))}
+            for t, p in PLANTILLAS.items()}
+
+
+def guardar_plantilla(tipo, asunto, cuerpo, por, restaurar=False):
+    if tipo not in PLANTILLAS:
+        raise ValueError("plantilla desconocida")
+    if restaurar:
+        secretos.poner(f"plantilla_{tipo}_asunto", None, por)
+        secretos.poner(f"plantilla_{tipo}_cuerpo", None, por)
+        return
+    asunto, cuerpo = str(asunto or "").strip()[:250], str(cuerpo or "").replace("\r\n", "\n").strip()[:4000]
+    if not asunto or not cuerpo:
+        raise ValueError("El asunto y el texto no pueden quedar vacíos (o usá «Restaurar»).")
+    secretos.poner(f"plantilla_{tipo}_asunto", asunto, por)
+    secretos.poner(f"plantilla_{tipo}_cuerpo", cuerpo, por)
+
+
 def tabla_html(columnas, filas):
     """columnas = [(campo, título)], filas = [dict] → tabla HTML con estilos en línea (los lectores de mail ignoran <style>)."""
     th = "".join(f'<th style="background:#1f6f4a;color:#fff;padding:4px 6px;border:1px solid #ccc;font-size:12px;text-align:left">{e(t)}</th>'
