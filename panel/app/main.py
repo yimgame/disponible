@@ -571,7 +571,7 @@ async def api_crono_lote(req: Request, accion: str):
             return {"ok": True, "n": crono.enviar_historico(b.get("ids") or [], u["usuario"])}
         if accion == "custodia":                   # empresa de custodia para las cargas seleccionadas
             return {"ok": True, "n": custodias.asignar(b.get("ids") or [], b.get("empresa_id"), b.get("motivo"), u["usuario"], u["rol"],
-                                                      b.get("fecha"), b.get("hora"))}
+                                                      b.get("fecha"), b.get("hora"), b.get("horarios"))}
     except (logica.Error, ValueError) as e:
         return _err(e)
     raise HTTPException(404)

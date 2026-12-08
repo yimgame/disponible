@@ -42,11 +42,16 @@ def nota(empresa, fecha, hora):
     return " ".join(x for x in (empresa, f, f"{hora} hs" if hora else "") if x)
 
 
-def asignar(ids, empresa_id, motivo, usuario, rol="analista", fecha=None, hora=None):
+def _fh(fecha, hora):
+    return (fecha if fecha and len(str(fecha)) == 10 else None, str(hora)[:5] if hora and ":" in str(hora) else None)
+
+
+def asignar(ids, empresa_id, motivo, usuario, rol="analista", fecha=None, hora=None, horarios=None):
+    """horarios = {crono_id: {"fecha", "hora"}}: la fecha y hora de la custodia de CADA carga (si falta, fecha/hora)."""
     """Registra las cargas con esa empresa de custodia (si ya tenían otra, la cambia). Devuelve cuántas.
     empresa_id "monitoreo": no va móvil, se controla por satélite (transferencias entre bases cercanas); pide motivo."""
-    fecha = fecha if fecha and len(str(fecha)) == 10 else None
-    hora = str(hora)[:5] if hora and ":" in str(hora) else None
+    fecha, hora = _fh(fecha, hora)
+    horarios = {str(k): v for k, v in (horarios or {}).items() if isinstance(v, dict)}
     if str(empresa_id) == "monitoreo":
         e = MONITOREO
     elif str(empresa_id).startswith("cross:"):          # carga cross docking: la custodia la pide la otra base
@@ -68,6 +73,8 @@ def asignar(ids, empresa_id, motivo, usuario, rol="analista", fecha=None, hora=N
     iniciar()
     with closing(db.con()) as c, c:
         for f in filas:
+            h = horarios.get(str(f["id"]))
+            fe, ho = _fh(h.get("fecha"), h.get("hora")) if h else (fecha, hora)
             c.execute("""INSERT INTO custodias (crono_id, base, carga, fecha_p_iso, empresa_id, empresa, motivo, foto, creado, usuario, fecha, hora)
                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                          ON CONFLICT(crono_id) DO UPDATE SET empresa_id=excluded.empresa_id, empresa=excluded.empresa,
@@ -75,13 +82,14 @@ def asignar(ids, empresa_id, motivo, usuario, rol="analista", fecha=None, hora=N
                          creado=excluded.creado, usuario=excluded.usuario, fecha=excluded.fecha, hora=excluded.hora""",
                       (f["id"], f["base"], f["carga"], f.get("fecha_p_iso"), e["id"], e["nombre"],
                        motivo if (sin_custodia(f) or e is MONITOREO) else "", json.dumps(f, ensure_ascii=False, default=str), ahora, usuario,
-                       fecha, hora))
+                       fe, ho))
+            f["_nota"] = nota(e["nombre"], fe, ho)
             c.execute("UPDATE crono SET custodia_nota=?, actualizado=?, actualizado_por=? WHERE id=?",
-                      (nota(e["nombre"], fecha, hora), ahora, usuario, f["id"]))
+                      (f["_nota"], ahora, usuario, f["id"]))
     registro.anotar("asigno_custodia", usuario, rol, (e["id"] or None, e["nombre"]), carga=", ".join(f["carga"] for f in filas)[:300],
                     base=", ".join(sorted({f["base"] for f in filas})), cargas=len(filas),
                     motivo=motivo or None, sin_custodia_en_crono=", ".join(faltan) or None,
-                    custodia=nota("", fecha, hora) or None)
+                    custodia="; ".join(f"{f['carga']}: {f['_nota']}" for f in filas)[:300] or None)
     return len(filas)
 
 

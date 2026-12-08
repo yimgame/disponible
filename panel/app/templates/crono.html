@@ -116,20 +116,23 @@
   </form>
 </dialog>
 
-<dialog id="d-custodia" style="width:min(44rem,calc(100vw - 32px))">
+<dialog id="d-custodia" style="width:min(60rem,calc(100vw - 32px))">
   <form method="dialog">
     <h2 style="margin-top:0">🛡 Custodia de <span id="cu-n"></span> carga(s)</h2>
     <label>Empresa de custodia <select id="cu-empresa" style="width:100%"><option value="">— elegí —</option>
       {% for e in custodias %}<option value="{{ e.id }}">{{ e.nombre }}</option>{% endfor %}
       <option value="monitoreo">📡 Monitoreo satelital (sin móvil) — transferencias entre bases cercanas</option>
       <optgroup label="Cross docking: la custodia la pide la otra base">{% for b in bases %}<option value="cross:{{ b.nombre }}">🔀 Cross: pide {{ b.nombre }}</option>{% endfor %}</optgroup></select></label>
-    <div class="fila-form" style="gap:.6rem;margin-top:.4rem">
-      <label>Fecha de la custodia <input type="date" id="cu-fecha"></label>
-      <label>Hora <input type="time" id="cu-hora" step="300"></label>
-      <span class="suave" style="align-self:end">Sale en el crono y en el link del transporte (ej. «GSM 09/12/26 07:00 hs»).</span>
-    </div>
+    <p class="suave" style="margin:.5rem 0 .2rem">Fecha y hora de la custodia de <b>cada carga</b> (sale en el crono y en el link del transporte, ej. «GSM 09/12/26 07:00 hs»):</p>
     {% if not custodias %}<p class="suave">No hay empresas de custodia: dalas de alta en <a href="{{ P }}/transportes">Transportes</a> con tipo «Custodia».</p>{% endif %}
-    <div id="cu-lista" class="suave" style="margin:.5rem 0;max-height:30vh;overflow:auto"></div>
+    <div class="tabla" style="max-height:36vh;overflow:auto;margin:.2rem 0 .5rem"><table id="cu-tabla">
+      <thead><tr><th>Carga</th><th>Base</th><th>Presentación</th><th>Custodia en el crono</th><th>Fecha custodia</th><th>Hora</th></tr></thead>
+      <tbody></tbody></table></div>
+    <div class="fila-form" style="gap:.5rem;align-items:end">
+      <span class="suave">Misma para todas:</span>
+      <label>Fecha <input type="date" id="cu-fecha"></label><label>Hora <input type="time" id="cu-hora" step="300"></label>
+      <button type="button" id="cu-todas">Aplicar a todas</button>
+    </div>
     <label id="cu-mot-l" hidden>Motivo <span class="suave">(algunas cargas no traen custodia en el crono)</span>
       <textarea id="cu-motivo" rows="2" maxlength="300" style="width:100%" placeholder="ej. pedido del cliente, mercadería de alto valor…"></textarea></label>
     <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="cu-ok" value="ok">🛡 Registrar custodia</button></div>
@@ -325,9 +328,12 @@ $("b-custodia").onclick = () => {
   if (!SEL.size) return alert("Marcá primero las cargas (casilla de la izquierda).");
   const filas = FILAS.filter((f) => SEL.has(f.id)), faltan = filas.filter(sinCustodia);
   $("cu-n").textContent = filas.length;
-  $("cu-lista").innerHTML = filas.map((f) => `${esc(f.carga)} · ${esc(f.base)} · custodia: ${sinCustodia(f) ? '<b style="color:var(--warn)">sin dato</b>' : esc(f.custodia)}${f.custodia_nota ? " · ya registrada con " + esc(f.custodia_nota) : ""}`).join("<br>");
+  $("cu-tabla").tBodies[0].innerHTML = filas.map((f) => `<tr data-cid="${f.id}"><td class="nw"><b>${esc(f.carga)}</b>${f.cross && f.cross.length ? ' <span class="chip warn">🔀</span>' : ""}</td>
+    <td>${esc(f.base)}</td><td class="nw">${esc(f.fecha_p || "")} ${esc(f.hora_p || "")}</td>
+    <td>${sinCustodia(f) ? '<b style="color:var(--warn)">sin dato</b>' : esc(f.custodia)}${f.custodia_nota ? `<br><small class="suave">ya: ${esc(f.custodia_nota)}</small>` : ""}</td>
+    <td><input type="date" class="cu-f" value="${esc(f.fecha_p_iso || "")}"></td><td><input type="time" class="cu-h" step="300"></td></tr>`).join("");
   CU_FALTAN = faltan.length; $("cu-empresa").value = ""; $("cu-motivo").value = ""; motivoCustodia();
-  $("cu-fecha").value = filas[0].fecha_p_iso || ""; $("cu-hora").value = "";
+  $("cu-fecha").value = ""; $("cu-hora").value = "";
   $("d-custodia").showModal();
 };
 let CU_FALTAN = 0;
@@ -342,12 +348,21 @@ function motivoCustodia() {
   }
 }
 $("cu-empresa").onchange = motivoCustodia;
+// «Aplicar a todas»: copia la fecha / hora de arriba a cada carga (después se puede retocar una por una)
+$("cu-todas").onclick = () => {
+  document.querySelectorAll("#cu-tabla tbody tr").forEach((tr) => {
+    if ($("cu-fecha").value) tr.querySelector(".cu-f").value = $("cu-fecha").value;
+    if ($("cu-hora").value) tr.querySelector(".cu-h").value = $("cu-hora").value;
+  });
+};
 $("cu-ok").onclick = async (ev) => {
   ev.preventDefault();
   const empresa_id = $("cu-empresa").value; if (!empresa_id) return alert("Elegí la empresa de custodia.");
   if (!$("cu-mot-l").hidden && $("cu-motivo").value.trim().length < 3) return alert("Poné el motivo: hay cargas que no traen custodia en el crono.");
   try {
-    const r = await api("/api/crono-lote/custodia", { ids: [...SEL], empresa_id, motivo: $("cu-motivo").value, fecha: $("cu-fecha").value, hora: $("cu-hora").value });
+    const horarios = {};
+    document.querySelectorAll("#cu-tabla tbody tr").forEach((tr) => { horarios[tr.dataset.cid] = { fecha: tr.querySelector(".cu-f").value, hora: tr.querySelector(".cu-h").value }; });
+    const r = await api("/api/crono-lote/custodia", { ids: [...SEL], empresa_id, motivo: $("cu-motivo").value, horarios });
     $("d-custodia").close(); await ver(); estado(`🛡 ${r.n} carga(s) registradas con custodia (ver 🛡 Custodias)`);
   } catch (e) { alert(e.message); }
 };
