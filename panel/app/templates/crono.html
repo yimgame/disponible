@@ -348,7 +348,14 @@ $("b-mail-tte").onclick = async () => {
     if (!d.mail_activo) throw new Error("El mail no está configurado (⚙ → ✉ Mail).");
     const para = prompt(`Mandar a ${d.transporte} todas sus cargas de ${$("f-base").value} del ${$("desde").value} al ${$("hasta").value}.\n\nMail (del maestro de proveedores; podés cambiarlo):`, d.para.join(", "));
     if (para === null) return;
-    const r = await api("/api/crono/mail-transporte", { transporte_id: tid, base: $("f-base").value, desde: $("desde").value, hasta: $("hasta").value, para });
+    // Excel adjunto: las mismas cargas que van en el mail (todas las del transporte en la base y el rango), mismas columnas que «⬇ Excel»
+    const filas = FILAS.filter((f) => String(f.transporte_id) === String(tid));
+    const cols = [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
+    const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.titulo), ...filas.map((f) => cols.map((c) => f[c.campo] ?? ""))]);
+    ws["!cols"] = cols.map((c) => ({ wch: c.campo === "cliente" ? 60 : Math.max(8, c.titulo.length + 2) }));
+    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Crono");
+    const xlsx = filas.length ? XLSX.write(wb, { type: "base64", bookType: "xlsx" }) : "";
+    const r = await api("/api/crono/mail-transporte", { transporte_id: tid, base: $("f-base").value, desde: $("desde").value, hasta: $("hasta").value, para, xlsx });
     estado("✉ " + r.mensaje);
   } catch (er) { alert(er.message); }
 };

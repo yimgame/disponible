@@ -950,7 +950,17 @@ async def api_crono_mail(req: Request):
     cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{boton}{mail.tabla_html([("base", "BASE")] + cols, filas)}'
               f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')
     txt = intro_txt + (f"\n\nTu link del Disponible: {link}" if link else "") + "\n\n" + "\t".join(["BASE"] + [tt for _, tt in cols]) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c in ["base"] + [c for c, _ in cols]) for f in filas)
-    err = mail.enviar(para, asunto, cuerpo, txt)
+    adjuntos = []
+    if b.get("xlsx"):
+        try:
+            datos = base64.b64decode(b["xlsx"], validate=True)
+            if len(datos) > 3_000_000:
+                raise ValueError
+            adjuntos.append((f"crono-{re.sub(r'[^A-Za-z0-9_-]+', '_', t['nombre'])}-{db.hoy()}.xlsx", datos,
+                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        except (ValueError, TypeError):
+            return _err("El Excel adjunto no es válido.")
+    err = mail.enviar(para, asunto, cuerpo, txt, adjuntos=adjuntos)
     if err:
         return _err(err)
     registro.anotar("mando_mail_transporte", u["usuario"], u["rol"], t, base=b.get("base") or None, cargas=len(filas),
