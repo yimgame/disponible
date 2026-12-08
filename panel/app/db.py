@@ -61,7 +61,7 @@ CREATE TABLE IF NOT EXISTS bases (
 """
 
 # Columnas agregadas después de la primera versión (la base se migra sola).
-COLUMNAS_NUEVAS = {"transportes": ["cuit TEXT"],
+COLUMNAS_NUEVAS = {"transportes": ["cuit TEXT", "tipo TEXT NOT NULL DEFAULT 'transporte'", "mail TEXT"],
                    "movimientos": ["avisos TEXT", "chofer_semaforo TEXT", "unidad_semaforo TEXT", "gcg_detalle TEXT", "gcg_consultado TEXT",
                                    "patente2 TEXT", "patente3 TEXT", "configuracion TEXT"],
                    "gcg": ["pais TEXT", "situacion TEXT"],

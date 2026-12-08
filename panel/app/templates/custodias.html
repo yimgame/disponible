@@ -1,0 +1,104 @@
+{% extends "base.html" %}
+{% block titulo %}Custodias · Disponible{% endblock %}
+{% block contenido %}
+  <header class="cabecera-panel">
+    <div><h1>🛡 Custodias</h1>
+    <p class="sub">Qué cargas salieron con custodia y con qué empresa (se registran desde el Crono: marcar cargas → «🛡 Custodia»).
+      Marcá las de una empresa y mandáselas por mail (con el Excel, mismas columnas que a los transportes) o por WhatsApp.
+      «📡 Monitoreo satelital» = sin móvil (transferencias entre bases cercanas). <span id="estado"></span></p>
+    {% if not mail_activo %}<p class="chip warn">El mail no está configurado (⚙ → ✉ Mail).</p>{% endif %}</div>
+  </header>
+  <section class="card">
+    <div class="filtros">
+      <label for="desde">Fecha de carga desde <input type="date" id="desde"></label>
+      <label for="hasta">hasta <input type="date" id="hasta"></label>
+      <div class="rap"><button type="button" data-r="0">Hoy</button><button type="button" data-r="1">Ayer</button><button type="button" data-r="7">7 días</button><button type="button" data-r="30">30 días</button></div>
+      <label for="f-emp">Empresa <select id="f-emp"><option value="">Todas</option>{% for e in empresas %}<option value="{{ e.id }}">{{ e.nombre }}</option>{% endfor %}<option value="monitoreo">📡 Monitoreo satelital (sin móvil)</option></select></label>
+      <label for="f-base">Base <select id="f-base"><option value="">Todas</option>{% for b in bases %}<option>{{ b.nombre }}</option>{% endfor %}</select></label>
+      <label for="f-txt">Buscar <input id="f-txt" type="search" placeholder="carga, cliente, patente…" size="16"></label>
+      <button type="button" class="pri" id="b-ver">Ver</button>
+    </div>
+  </section>
+  <section class="card">
+    <div class="filtros">
+      <span class="suave"><b id="n-sel">0</b> seleccionadas · <b id="n-tot">0</b> en la lista</span>
+      {% if 'gestion' in u.puede %}<button type="button" class="pri" id="b-mail">✉ Mail a la empresa</button>
+      <button type="button" id="b-wa">💬 WhatsApp</button>{% endif %}
+      <button type="button" id="b-excel">⬇ Excel</button>
+    </div>
+    <div class="tabla crono-tabla"><table id="t-c">
+      <thead><tr><th><input type="checkbox" id="sel-todo"></th><th>EMPRESA</th><th>BASE</th>{% for c in columnas %}<th>{{ c.titulo }}</th>{% endfor %}<th>Motivo</th><th>Registrada</th><th>Enviada</th></tr></thead>
+      <tbody><tr><td colspan="45" class="vacio">Cargando…</td></tr></tbody>
+    </table></div>
+  </section>
+<style>#t-c td { white-space: nowrap; } #t-c td.cli, #t-c td.mot { white-space: normal; min-width: 16rem; } #t-c .emp { font-weight: 700; }</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>const P = "{{ P }}", HOY = "{{ hoy }}", COLUMNAS = {{ columnas|tojson }},
+  EMPRESAS = {{ empresas|map(attribute='id')|list|tojson }}, TELS = { {% for e in empresas %}"{{ e.id }}": "{{ e.telefono or '' }}", {% endfor %} },
+  MAILS = { {% for e in empresas %}"{{ e.id }}": {{ (e.mail or '')|tojson }}, {% endfor %} };</script>
+{% raw %}
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
+let FILAS = [], SEL = new Set();
+$("desde").value = restar(HOY, 6); $("hasta").value = restar(HOY, -3);
+document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => { const d = Number(b.dataset.r); $("hasta").value = d === 1 ? restar(HOY, 1) : HOY; $("desde").value = d <= 1 ? $("hasta").value : restar(HOY, d - 1); ver(); });
+["f-emp", "f-base"].forEach((id) => $(id).onchange = ver);
+$("f-txt").onkeydown = (e) => { if (e.key === "Enter") ver(); };
+$("b-ver").onclick = ver;
+const est = (t) => ($("estado").textContent = t);
+async function ver() {
+  est("cargando…");
+  const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, empresa_id: $("f-emp").value, base: $("f-base").value, texto: $("f-txt").value });
+  const d = await (await fetch(P + "/api/custodias?" + q, { credentials: "same-origin" })).json();
+  FILAS = d.filas || []; SEL.clear();
+  $("t-c").tBodies[0].innerHTML = FILAS.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}"></td><td class="emp">${esc(f.empresa)}</td><td>${esc(f.base)}</td>` +
+    COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
+    `<td class="mot">${esc(f.motivo)}</td><td class="suave">${esc((f.registrada || "").slice(5, 16).replace("T", " "))} ${esc(f.registro_por || "")}</td>` +
+    `<td class="suave">${f.enviado_en ? "✉ " + esc(f.enviado_en.slice(5, 16).replace("T", " ")) : ""}</td></tr>`).join("")
+    || '<tr><td colspan="45" class="vacio">No hay cargas con custodia en ese filtro.</td></tr>';
+  $("n-tot").textContent = FILAS.length; $("n-sel").textContent = 0; est("");
+}
+$("t-c").onchange = (e) => { const id = Number(e.target.dataset.sel); if (!id) return; e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; };
+$("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(FILAS.map((f) => f.id)) : new Set(); document.querySelectorAll("[data-sel]").forEach((x) => (x.checked = e.target.checked)); $("n-sel").textContent = SEL.size; };
+const elegidas = () => (SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : []);
+const COLS = () => [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
+function libro(filas) {
+  const cols = COLS();
+  const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.titulo), ...filas.map((f) => cols.map((c) => f[c.campo] ?? ""))]);
+  ws["!cols"] = cols.map((c) => ({ wch: c.campo === "cliente" ? 60 : Math.max(8, c.titulo.length + 2) }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Custodias"); return wb;
+}
+function unaEmpresa(filas) {
+  const ids = [...new Set(filas.map((f) => f.empresa_id))];
+  if (!filas.length) { alert("Marcá las cargas (de una misma empresa)."); return null; }
+  if (ids.length > 1) { alert("Marcá cargas de una sola empresa (filtrá por empresa)."); return null; }
+  if (ids[0] === 0) { alert("Las de monitoreo satelital no van a ninguna empresa (no sale móvil)."); return null; }
+  return ids[0];
+}
+$("b-excel").onclick = () => { const f = elegidas().length ? elegidas() : FILAS; XLSX.writeFile(libro(f), `custodias-${$("desde").value}-a-${$("hasta").value}.xlsx`); };
+if ($("b-mail")) $("b-mail").onclick = async () => {
+  const filas = elegidas(), emp = unaEmpresa(filas); if (emp === null) return;
+  const para = prompt(`Mandar ${filas.length} carga(s) a ${filas[0].empresa} (tabla en el mail + Excel adjunto).\n\nMail:`, MAILS[emp] || "");
+  if (para === null) return;
+  const xlsx = XLSX.write(libro(filas), { type: "base64", bookType: "xlsx" });
+  est("enviando…");
+  try {
+    const r = await fetch(P + "/api/custodias/mail", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [...SEL], para, xlsx }) });
+    const d = await r.json(); if (!r.ok || d.ok === false) throw new Error(d.error || "No se pudo mandar");
+    await ver(); est("✉ " + d.mensaje);
+  } catch (e) { est(""); alert(e.message); }
+};
+if ($("b-wa")) $("b-wa").onclick = () => {
+  const filas = elegidas(), emp = unaEmpresa(filas); if (emp === null) return;
+  const txt = [`*Cargas con custodia* — ${filas[0].empresa}`, ""].concat(filas.map((f) =>
+    `• *Carga ${f.carga}* (${f.base}) ${f.fecha_p || ""} ${f.hora_p || ""}\n  ${f.cliente || ""}\n  ${[f.transporte, [f.tractor, f.semi].filter(Boolean).join(" + "), f.chofer, f.dni && "DNI " + f.dni].filter(Boolean).join(" · ")}`)).join("\n");
+  let tel = String(TELS[emp] || "").replace(/\D/g, ""); if (tel && !tel.startsWith("54")) tel = "549" + tel.replace(/^0/, "");
+  window.open(`https://wa.me/${tel}?text=${encodeURIComponent(txt)}`, "_blank", "noopener");
+  est("💬 Abrí WhatsApp. El Excel lo podés bajar con «⬇ Excel» y adjuntarlo.");
+};
+ver();
+</script>
+{% endraw %}
+{% endblock %}

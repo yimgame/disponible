@@ -1,0 +1,75 @@
+{% extends "base.html" %}
+{% block titulo %}Histórico · Disponible{% endblock %}
+{% block contenido %}
+  <header class="cabecera-panel">
+    <div><h1>📦 Histórico de cargas</h1>
+    <p class="sub">Las cargas ya despachadas que se mandaron desde el Crono (botón «📦 Enviar a Histórico»), con las mismas columnas y la base.
+      Si se mandó una de más, marcala y «↩ Volver al crono». <span id="estado"></span></p></div>
+  </header>
+  <section class="card">
+    <div class="filtros">
+      <label for="desde">Fecha de carga desde <input type="date" id="desde"></label>
+      <label for="hasta">hasta <input type="date" id="hasta"></label>
+      <div class="rap"><button type="button" data-r="0">Hoy</button><button type="button" data-r="1">Ayer</button><button type="button" data-r="7">7 días</button><button type="button" data-r="30">30 días</button></div>
+      <label for="f-base">Base <select id="f-base"><option value="">Todas</option>{% for b in bases %}<option>{{ b.nombre }}</option>{% endfor %}</select></label>
+      <label for="f-tte">Transporte <select id="f-tte"><option value="">Todos</option>{% for t in transportes %}<option value="{{ t.id }}">{{ t.nombre }}</option>{% endfor %}</select></label>
+      <label for="f-txt">Buscar <input id="f-txt" type="search" placeholder="carga, cliente, patente…" size="16"></label>
+      <button type="button" class="pri" id="b-ver">Ver</button>
+    </div>
+  </section>
+  <section class="card">
+    <div class="filtros">
+      <span class="suave"><b id="n-sel">0</b> seleccionadas · <b id="n-tot">0</b> en la lista</span>
+      <button type="button" id="b-excel">⬇ Excel</button>
+      {% if 'gestion' in u.puede %}<button type="button" id="b-volver">↩ Volver al crono</button>{% endif %}
+    </div>
+    <div class="tabla crono-tabla"><table id="t-h">
+      <thead><tr><th><input type="checkbox" id="sel-todo"></th><th>BASE</th>{% for c in columnas %}<th>{{ c.titulo }}</th>{% endfor %}<th>Enviado</th></tr></thead>
+      <tbody><tr><td colspan="40" class="vacio">Cargando…</td></tr></tbody>
+    </table></div>
+  </section>
+<style>#t-h td { white-space: nowrap; } #t-h td.cli { white-space: normal; min-width: 18rem; } #t-h tr.fact td { background: var(--refri-bg, #e8f1fb); }</style>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script>const P = "{{ P }}", HOY = "{{ hoy }}", COLUMNAS = {{ columnas|tojson }};</script>
+{% raw %}
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
+let FILAS = [], SEL = new Set();
+$("desde").value = restar(HOY, 6); $("hasta").value = HOY;
+document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => { const d = Number(b.dataset.r); $("hasta").value = d === 1 ? restar(HOY, 1) : HOY; $("desde").value = d <= 1 ? $("hasta").value : restar(HOY, d - 1); ver(); });
+["f-base", "f-tte"].forEach((id) => $(id).onchange = ver);
+$("f-txt").onkeydown = (e) => { if (e.key === "Enter") ver(); };
+$("b-ver").onclick = ver;
+async function ver() {
+  $("estado").textContent = "cargando…";
+  const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, base: $("f-base").value, transporte_id: $("f-tte").value, texto: $("f-txt").value });
+  const d = await (await fetch(P + "/api/historico?" + q, { credentials: "same-origin" })).json();
+  FILAS = d.filas || []; SEL.clear();
+  $("t-h").tBodies[0].innerHTML = FILAS.map((f) => `<tr class="${f.facturada ? "fact" : ""}"><td><input type="checkbox" data-sel="${f.id}"></td><td>${esc(f.base)}</td>` +
+    COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
+    `<td class="suave">${esc((f.enviado_en || "").slice(0, 16).replace("T", " "))} ${esc(f.enviado_por || "")}</td></tr>`).join("")
+    || '<tr><td colspan="40" class="vacio">No hay cargas en el histórico con ese filtro.</td></tr>';
+  $("n-tot").textContent = FILAS.length; $("n-sel").textContent = 0; $("estado").textContent = "";
+}
+$("t-h").onchange = (e) => { const id = Number(e.target.dataset.sel); if (!id) return; e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; };
+$("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(FILAS.map((f) => f.id)) : new Set(); document.querySelectorAll("[data-sel]").forEach((x) => (x.checked = e.target.checked)); $("n-sel").textContent = SEL.size; };
+$("b-excel").onclick = () => {
+  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : FILAS;
+  const cols = [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
+  const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.titulo), ...filas.map((f) => cols.map((c) => f[c.campo] ?? ""))]);
+  ws["!cols"] = cols.map((c) => ({ wch: c.campo === "cliente" ? 60 : Math.max(8, c.titulo.length + 2) }));
+  const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Histórico");
+  XLSX.writeFile(wb, `historico-${$("desde").value}-a-${$("hasta").value}.xlsx`);
+};
+if ($("b-volver")) $("b-volver").onclick = async () => {
+  if (!SEL.size) return alert("Marcá las cargas que vuelven al crono.");
+  if (!confirm(`¿Volver ${SEL.size} carga(s) al crono?`)) return;
+  const r = await (await fetch(P + "/api/historico/volver", { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ ids: [...SEL] }) })).json();
+  await ver(); $("estado").textContent = `↩ ${r.vueltas} carga(s) volvieron al crono` + (r.ya_estaban && r.ya_estaban.length ? ` · ya estaban en el crono: ${r.ya_estaban.join(", ")}` : "");
+};
+ver();
+</script>
+{% endraw %}
+{% endblock %}

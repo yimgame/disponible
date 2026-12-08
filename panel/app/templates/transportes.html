@@ -8,7 +8,7 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <section class="card">
   <div class="tabla"><table>
-    <thead><tr><th>Transporte</th><th>Nº proveedor</th><th title="Para controlar que solo carguen sus unidades (contratista en GCG)">CUIT</th><th class="n">Cuota/día</th><th>Celular</th><th>Estado</th><th>Link</th>{% if gestion %}<th></th>{% endif %}</tr></thead>
+    <thead><tr><th>Transporte</th><th>Nº proveedor</th><th title="Para controlar que solo carguen sus unidades (contratista en GCG)">CUIT</th><th class="n">Cuota/día</th><th>Celular</th><th>Mail</th><th title="Transporte o empresa de custodia (acompaña al camión)">Tipo</th><th>Estado</th><th>Link</th>{% if gestion %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for t in transportes %}
       <tr class="{{ '' if t.activo else 'apagado' }}">
@@ -18,9 +18,11 @@
         <td><input form="t{{ t.id }}" name="cuit" value="{{ t.cuit or '' }}" size="12" inputmode="numeric" placeholder="30-12345678-9"></td>
         <td><input form="t{{ t.id }}" name="cuota_dia" type="number" min="0" max="500" value="{{ t.cuota_dia }}" style="width:5rem"></td>
         <td><input form="t{{ t.id }}" name="telefono" value="{{ t.telefono or '' }}" size="13"></td>
+        <td><input form="t{{ t.id }}" name="mail" value="{{ t.mail or '' }}" size="18" placeholder="si no, el del maestro"></td>
+        <td><select form="t{{ t.id }}" name="tipo"><option value="transporte" {{ 'selected' if (t.tipo or 'transporte') == 'transporte' }}>Transporte</option><option value="custodia" {{ 'selected' if t.tipo == 'custodia' }}>🛡 Custodia</option></select></td>
         <td><select form="t{{ t.id }}" name="activo"><option value="1" {{ 'selected' if t.activo }}>Activo</option><option value="0" {{ 'selected' if not t.activo }}>De baja</option></select></td>
         {% else %}
-        <td>{{ t.nombre }}</td><td>{{ t.nro_proveedor or '' }}</td><td>{{ t.cuit or '' }}</td><td class="n">{{ t.cuota_dia }}</td><td>{{ t.telefono or '' }}</td><td>{{ 'Activo' if t.activo else 'De baja' }}</td>
+        <td>{{ t.nombre }}</td><td>{{ t.nro_proveedor or '' }}</td><td>{{ t.cuit or '' }}</td><td class="n">{{ t.cuota_dia }}</td><td>{{ t.telefono or '' }}</td><td>{{ t.mail or '' }}</td><td>{{ '🛡 Custodia' if t.tipo == 'custodia' else 'Transporte' }}</td><td>{{ 'Activo' if t.activo else 'De baja' }}</td>
         {% endif %}
         <td><div class="acc"><button type="button" data-copiar="/cargar?t={{ t.token }}">Copiar link</button>
           <a href="/cargar?t={{ t.token }}" target="_blank" rel="noopener">Abrir ↗</a></div></td>
@@ -28,7 +30,7 @@
           <button form="tk{{ t.id }}" onclick="return confirm('¿Generar un link nuevo para {{ t.nombre }}? El link anterior deja de funcionar.')">🔁 Link nuevo</button></div></td>{% endif %}
       </tr>
     {% else %}
-      <tr><td colspan="7" class="vacio">Todavía no hay transportes. Cargalos desde el panel (abajo de todo) o acá.</td></tr>
+      <tr><td colspan="9" class="vacio">Todavía no hay transportes. Cargalos desde el panel (abajo de todo) o acá.</td></tr>
     {% endfor %}
     </tbody>
   </table></div>
@@ -55,6 +57,8 @@
     <label>CUIT <input name="cuit" id="n-cuit" size="13" inputmode="numeric" placeholder="30-12345678-9"></label>
     <label>Cuota diaria <input name="cuota_dia" type="number" min="0" max="500" value="0" style="width:6rem"></label>
     <label>Celular (WhatsApp) <input name="telefono" id="n-tel" placeholder="5491122334455"></label>
+    <label>Mail <input name="mail" placeholder="opcional; si no, el del maestro" size="22"></label>
+    <label>Tipo <select name="tipo"><option value="transporte">Transporte</option><option value="custodia">🛡 Custodia (acompaña al camión)</option></select></label>
     <button class="pri">Agregar</button>
   </form>
   <p class="suave" id="n-aviso" aria-live="polite"></p>

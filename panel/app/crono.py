@@ -62,6 +62,15 @@ CREATE TABLE IF NOT EXISTS crono (
     UNIQUE (base, carga));
 CREATE INDEX IF NOT EXISTS crono_fecha ON crono(base, fecha_p_iso);
 CREATE INDEX IF NOT EXISTS crono_tte ON crono(transporte_id, fecha_p_iso);
+-- Histórico (2026-12-08): las cargas ya despachadas se mandan acá desde el crono (mismas columnas + base).
+CREATE TABLE IF NOT EXISTS crono_historico (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, orig_id INTEGER, base TEXT NOT NULL, carga TEXT NOT NULL,
+    zona TEXT, cliente TEXT, cl TEXT, pl TEXT, bl TEXT, kg TEXT, m3 TEXT, temp TEXT, fecha_t TEXT, hora_t TEXT, cod TEXT,
+    observacion TEXT, fecha_p TEXT, hora_p TEXT, pk TEXT, custodia TEXT, transporte_id INTEGER, transporte TEXT, chofer TEXT,
+    dni TEXT, tractor TEXT, semi TEXT, pl_unidad TEXT, custodia_nota TEXT,
+    fecha_p_iso TEXT, facturada INTEGER NOT NULL DEFAULT 0, uso_id INTEGER, asignado_por TEXT, asignado_en TEXT,
+    creado TEXT, creado_por TEXT, actualizado TEXT, actualizado_por TEXT, enviado_en TEXT, enviado_por TEXT);
+CREATE INDEX IF NOT EXISTS historico_fecha ON crono_historico(fecha_p_iso, base);
 -- Cómo figura cada transporte en las planillas («ROCCA», «LOGITECK»…) → transporte del sistema.
 CREATE TABLE IF NOT EXISTS transporte_alias (
     alias TEXT PRIMARY KEY, transporte_id INTEGER NOT NULL);
@@ -628,6 +637,78 @@ def borrar(ids, usuario):
         registro.anotar("borro_carga", usuario, "analista", (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
                         cliente=(f.get("cliente") or "")[:120])
     return salida
+
+
+CAMPOS_FILA = ("base", "carga", "zona", "cliente", "cl", "pl", "bl", "kg", "m3", "temp", "fecha_t", "hora_t", "cod",
+               "observacion", "fecha_p", "hora_p", "pk", "custodia", "transporte_id", "transporte", "chofer", "dni", "tractor",
+               "semi", "pl_unidad", "custodia_nota", "fecha_p_iso", "facturada", "uso_id", "asignado_por", "asignado_en",
+               "creado", "creado_por", "actualizado", "actualizado_por")
+
+
+def enviar_historico(ids, usuario):
+    """Pasa las cargas al histórico (se sacan del crono). Lo de todos los días con las que ya se despacharon."""
+    filas = []
+    with closing(db.con()) as c, c:
+        c.executescript(ESQUEMA)
+        for i in [int(x) for x in ids][:3000]:
+            f = c.execute("SELECT * FROM crono WHERE id=?", (i,)).fetchone()
+            if not f:
+                continue
+            f = dict(f)
+            vals = [f.get(k) for k in CAMPOS_FILA]
+            c.execute(f"INSERT INTO crono_historico (orig_id, {', '.join(CAMPOS_FILA)}, enviado_en, enviado_por) "
+                      f"VALUES (?, {', '.join('?' * len(CAMPOS_FILA))}, ?, ?)", [f["id"], *vals, db.ahora_iso(), usuario])
+            c.execute("DELETE FROM crono WHERE id=?", (i,))
+            filas.append(f)
+    if filas:
+        registro.anotar("envio_historico", usuario, "analista", cargas=len(filas),
+                        base=", ".join(sorted({f["base"] for f in filas})),
+                        carga=", ".join(f["carga"] for f in filas)[:300],
+                        sin_facturar=sum(1 for f in filas if not f["facturada"]) or None)
+    return len(filas)
+
+
+def historico(desde=None, hasta=None, base="", transporte_id=None, texto=""):
+    with closing(db.con()) as c:
+        c.executescript(ESQUEMA)
+        q, a = "SELECT * FROM crono_historico WHERE 1=1", []
+        if desde:
+            q += " AND COALESCE(fecha_p_iso, substr(enviado_en, 1, 10)) >= ?"; a.append(desde)
+        if hasta:
+            q += " AND COALESCE(fecha_p_iso, substr(enviado_en, 1, 10)) <= ?"; a.append(hasta)
+        if base:
+            q += " AND base=? COLLATE NOCASE"; a.append(base)
+        if transporte_id:
+            q += " AND transporte_id=?"; a.append(transporte_id)
+        if texto:
+            t = f"%{texto.strip().upper()}%"
+            q += " AND (upper(carga) LIKE ? OR upper(cliente) LIKE ? OR upper(transporte) LIKE ? OR upper(tractor) LIKE ? OR upper(chofer) LIKE ?)"
+            a += [t] * 5
+        return [dict(r) for r in c.execute(q + " ORDER BY fecha_p_iso DESC, base, hora_p, carga LIMIT 5000", a)]
+
+
+def volver_del_historico(hids, usuario):
+    """Por si se mandó una de más: vuelve al crono (si en esa base no hay otra carga con el mismo número)."""
+    vueltas, ya = [], []
+    with closing(db.con()) as c, c:
+        for i in [int(x) for x in hids][:2000]:
+            h = c.execute("SELECT * FROM crono_historico WHERE id=?", (i,)).fetchone()
+            if not h:
+                continue
+            h = dict(h)
+            if c.execute("SELECT 1 FROM crono WHERE base=? AND carga=?", (h["base"], h["carga"])).fetchone():
+                ya.append(h["carga"])
+                continue
+            # vuelve con su mismo id (así la custodia y lo demás que la referencia la siguen encontrando)
+            libre = h.get("orig_id") and not c.execute("SELECT 1 FROM crono WHERE id=?", (h["orig_id"],)).fetchone()
+            campos = (("id",) if libre else ()) + CAMPOS_FILA
+            c.execute(f"INSERT INTO crono ({', '.join(campos)}) VALUES ({', '.join('?' * len(campos))})",
+                      ([h["orig_id"]] if libre else []) + [h.get(k) for k in CAMPOS_FILA])
+            c.execute("DELETE FROM crono_historico WHERE id=?", (i,))
+            vueltas.append(h)
+    for h in vueltas:                     # fuera de la transacción (si no: database is locked)
+        registro.anotar("volvio_del_historico", usuario, "analista", carga=h["carga"], base=h["base"])
+    return {"vueltas": len(vueltas), "ya_estaban": ya}
 
 
 def tsv(filas, columnas=None):

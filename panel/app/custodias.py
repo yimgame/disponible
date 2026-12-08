@@ -1,0 +1,116 @@
+"""Custodias (2026-12-08): qué cargas llevaron custodia y con qué empresa.
+
+La empresa de custodia es "un transporte más que acompaña al camión": se da de alta en Transportes con tipo
+«Custodia» (y su mail / celular). En el Crono se seleccionan cargas → «🛡 Custodia» → empresa; si alguna carga no trae
+custodia (columna CUSTODIA vacía) pide el motivo. Quedan registradas acá; desde la página Custodias se le manda a cada
+empresa sus cargas por mail (Excel con las columnas del crono, como a los transportes) o por WhatsApp.
+"""
+import json
+from contextlib import closing
+
+from . import crono, db, logica, registro
+
+ESQUEMA = """
+CREATE TABLE IF NOT EXISTS custodias (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, crono_id INTEGER NOT NULL, base TEXT, carga TEXT, fecha_p_iso TEXT,
+    empresa_id INTEGER NOT NULL, empresa TEXT, motivo TEXT, foto TEXT, creado TEXT, usuario TEXT,
+    enviado_en TEXT, enviado_por TEXT, enviado_a TEXT,
+    UNIQUE (crono_id));
+CREATE INDEX IF NOT EXISTS custodias_empresa ON custodias(empresa_id, fecha_p_iso);
+"""
+
+
+def iniciar():
+    with closing(db.con()) as c, c:
+        c.executescript(ESQUEMA)
+
+
+def sin_custodia(fila):
+    return (fila.get("custodia") or "").strip() in ("", "-", "--", "0", "NO", "no")
+
+
+MONITOREO = {"id": 0, "nombre": "📡 Monitoreo satelital (sin móvil)"}   # el analista decide no mandar custodia
+
+
+def asignar(ids, empresa_id, motivo, usuario, rol="analista"):
+    """Registra las cargas con esa empresa de custodia (si ya tenían otra, la cambia). Devuelve cuántas.
+    empresa_id "monitoreo": no va móvil, se controla por satélite (transferencias entre bases cercanas); pide motivo."""
+    if str(empresa_id) == "monitoreo":
+        e = MONITOREO
+    else:
+        e = logica.transporte(int(empresa_id)) if str(empresa_id or "").isdigit() else None
+        if not e or (e.get("tipo") or "transporte") != "custodia":
+            raise logica.Error("Elegí una empresa de custodia (se dan de alta en Transportes con tipo «Custodia»).")
+    filas = [crono.obtener(int(i)) for i in ids[:500]]
+    if not filas:
+        raise logica.Error("Seleccioná al menos una carga.")
+    faltan = [f["carga"] for f in filas if sin_custodia(f)]
+    motivo = (motivo or "").strip()[:300]
+    if e is MONITOREO and len(motivo) < 3:
+        raise logica.Error("Poné el motivo del monitoreo sin móvil (ej. transferencia Panamericana → Loginter).")
+    if faltan and len(motivo) < 3:
+        raise logica.Error(f"Estas cargas no traen custodia en el crono: {', '.join(faltan[:10])}. Poné el motivo.")
+    ahora = db.ahora_iso()
+    iniciar()
+    with closing(db.con()) as c, c:
+        for f in filas:
+            c.execute("""INSERT INTO custodias (crono_id, base, carga, fecha_p_iso, empresa_id, empresa, motivo, foto, creado, usuario)
+                         VALUES (?,?,?,?,?,?,?,?,?,?)
+                         ON CONFLICT(crono_id) DO UPDATE SET empresa_id=excluded.empresa_id, empresa=excluded.empresa,
+                         motivo=COALESCE(NULLIF(excluded.motivo, ''), custodias.motivo), foto=excluded.foto,
+                         creado=excluded.creado, usuario=excluded.usuario""",
+                      (f["id"], f["base"], f["carga"], f.get("fecha_p_iso"), e["id"], e["nombre"],
+                       motivo if (sin_custodia(f) or e is MONITOREO) else "", json.dumps(f, ensure_ascii=False, default=str), ahora, usuario))
+            c.execute("UPDATE crono SET custodia_nota=?, actualizado=?, actualizado_por=? WHERE id=?", (e["nombre"], ahora, usuario, f["id"]))
+    registro.anotar("asigno_custodia", usuario, rol, (e["id"] or None, e["nombre"]), carga=", ".join(f["carga"] for f in filas)[:300],
+                    base=", ".join(sorted({f["base"] for f in filas})), cargas=len(filas),
+                    motivo=motivo or None, sin_custodia_en_crono=", ".join(faltan) or None)
+    return len(filas)
+
+
+def _fila_viva(r):
+    """La carga como está hoy (crono o, si ya se mandó al histórico, su fila del histórico); si no, la foto."""
+    with closing(db.con()) as c:
+        f = c.execute("SELECT * FROM crono WHERE id=?", (r["crono_id"],)).fetchone()
+        if not f:
+            try:
+                f = c.execute("SELECT * FROM crono_historico WHERE orig_id=? ORDER BY id DESC LIMIT 1", (r["crono_id"],)).fetchone()
+            except Exception:                    # noqa: BLE001 — sin tabla de histórico todavía
+                f = None
+    if f:
+        return dict(f)
+    try:
+        return json.loads(r.get("foto") or "{}")
+    except ValueError:
+        return {}
+
+
+def listar(desde=None, hasta=None, empresa_id=None, base="", texto=""):
+    iniciar()
+    q, a = "SELECT * FROM custodias WHERE 1=1", []
+    if desde:
+        q += " AND COALESCE(fecha_p_iso, substr(creado, 1, 10)) >= ?"; a.append(desde)
+    if hasta:
+        q += " AND COALESCE(fecha_p_iso, substr(creado, 1, 10)) <= ?"; a.append(hasta)
+    if empresa_id is not None and empresa_id != "":
+        q += " AND empresa_id=?"; a.append(0 if str(empresa_id) == "monitoreo" else int(empresa_id))
+    if base:
+        q += " AND base=? COLLATE NOCASE"; a.append(base)
+    with closing(db.con()) as c:
+        regs = [dict(r) for r in c.execute(q + " ORDER BY COALESCE(fecha_p_iso, creado) DESC, base, carga LIMIT 3000", a)]
+    salida = []
+    for r in regs:
+        f = _fila_viva(r)
+        x = {**{k: f.get(k) for k, _, _ in crono.COLUMNAS}, "base": r["base"], "carga": r["carga"],
+             "id": r["id"], "empresa_id": r["empresa_id"], "empresa": r["empresa"], "motivo": r["motivo"] or "",
+             "registrada": r["creado"], "registro_por": r["usuario"], "enviado_en": r["enviado_en"], "enviado_a": r["enviado_a"]}
+        if texto and texto.strip().lower() not in json.dumps(x, ensure_ascii=False).lower():
+            continue
+        salida.append(x)
+    return salida
+
+
+def marcar_enviado(ids, usuario, a_quien):
+    with closing(db.con()) as c, c:
+        for i in ids:
+            c.execute("UPDATE custodias SET enviado_en=?, enviado_por=?, enviado_a=? WHERE id=?", (db.ahora_iso(), usuario, a_quien[:200], int(i)))

@@ -52,7 +52,8 @@
     <div class="filtros" id="lote" {% if not gestion %}hidden{% endif %}>
       <span class="suave"><b id="n-sel">0</b> seleccionadas:</span>
       <button type="button" data-lote="facturada">🟦 Marcar facturadas</button>
-      <button type="button" data-lote="no_facturada">Quitar facturada</button>
+      <button type="button" data-lote="historico" title="Las cargas ya despachadas salen del crono y pasan al Histórico (mismas columnas + base)">📦 Enviar a Histórico</button>
+      <button type="button" id="b-custodia" title="Registrar con qué empresa de custodia salen las cargas marcadas">🛡 Custodia</button>
       <button type="button" id="b-copiar">📋 Copiar (para mail / Excel)</button>
       <button type="button" id="b-excel" title="Baja lo que ves (o lo seleccionado) como .xlsx">⬇ Excel</button>
       <button type="button" id="b-custodias" title="Subí el Excel de JD (A = Nº carga, D = Referencia = custodia): completa la custodia de las cargas del crono">🛡 Custodias JD</button>
@@ -112,6 +113,20 @@
     <p class="suave" id="i-previas" style="margin:.4rem 0 0"></p>
     <p class="suave" style="margin:.4rem 0 0">Se manda por mail a los <b>administradores</b> y queda en el Registro.</p>
     <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="i-ok" value="ok">✉ Enviar incidencia</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-custodia" style="width:min(44rem,calc(100vw - 32px))">
+  <form method="dialog">
+    <h2 style="margin-top:0">🛡 Custodia de <span id="cu-n"></span> carga(s)</h2>
+    <label>Empresa de custodia <select id="cu-empresa" style="width:100%"><option value="">— elegí —</option>
+      {% for e in custodias %}<option value="{{ e.id }}">{{ e.nombre }}</option>{% endfor %}
+      <option value="monitoreo">📡 Monitoreo satelital (sin móvil) — transferencias entre bases cercanas</option></select></label>
+    {% if not custodias %}<p class="suave">No hay empresas de custodia: dalas de alta en <a href="{{ P }}/transportes">Transportes</a> con tipo «Custodia».</p>{% endif %}
+    <div id="cu-lista" class="suave" style="margin:.5rem 0;max-height:30vh;overflow:auto"></div>
+    <label id="cu-mot-l" hidden>Motivo <span class="suave">(algunas cargas no traen custodia en el crono)</span>
+      <textarea id="cu-motivo" rows="2" maxlength="300" style="width:100%" placeholder="ej. pedido del cliente, mercadería de alto valor…"></textarea></label>
+    <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="cu-ok" value="ok">🛡 Registrar custodia</button></div>
   </form>
 </dialog>
 
@@ -236,7 +251,12 @@ document.querySelectorAll("[data-lote]").forEach((b) => b.onclick = async () => 
   if (!SEL.size) return alert("Marcá primero las cargas (casilla de la izquierda).");
   const a = b.dataset.lote;
   if (a === "borrar" && !confirm(`¿Borrar ${SEL.size} carga(s) del crono? Si tenían unidad asignada, vuelve al disponible.`)) return;
-  try { await api("/api/crono-lote/" + a, { ids: [...SEL] }); ver(); } catch (e) { alert(e.message); }
+  if (a === "historico") {
+    const sinFact = FILAS.filter((f) => SEL.has(f.id) && !f.facturada).length;
+    if (!confirm(`¿Mandar ${SEL.size} carga(s) al Histórico? Salen del crono (se ven en 📦 Histórico y pueden volver).` +
+      (sinFact ? `\n\nOjo: ${sinFact} todavía no están marcadas como facturadas.` : ""))) return;
+  }
+  try { const r = await api("/api/crono-lote/" + a, { ids: [...SEL] }); await ver(); if (a === "historico") estado(`📦 ${r.n} carga(s) al Histórico`); } catch (e) { alert(e.message); }
 });
 function copiar(texto) {
   if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(texto);
@@ -284,6 +304,37 @@ $("f-custodias").onchange = async () => {
     const r = await api("/api/crono/custodias", { pares, simular: false });
     await ver(); estado(`🛡 Custodias JD: ${r.cambian} carga(s) actualizadas (queda en el Registro)`);
   } catch (er) { alert(er.message); }
+};
+// Custodia: con qué empresa sale cada carga marcada (si no trae custodia en el crono, pide el motivo)
+const sinCustodia = (f) => ["", "-", "--", "0", "NO"].includes(String(f.custodia || "").trim().toUpperCase());
+$("b-custodia").onclick = () => {
+  if (!SEL.size) return alert("Marcá primero las cargas (casilla de la izquierda).");
+  const filas = FILAS.filter((f) => SEL.has(f.id)), faltan = filas.filter(sinCustodia);
+  $("cu-n").textContent = filas.length;
+  $("cu-lista").innerHTML = filas.map((f) => `${esc(f.carga)} · ${esc(f.base)} · custodia: ${sinCustodia(f) ? '<b style="color:var(--warn)">sin dato</b>' : esc(f.custodia)}${f.custodia_nota ? " · ya registrada con " + esc(f.custodia_nota) : ""}`).join("<br>");
+  CU_FALTAN = faltan.length; $("cu-empresa").value = ""; $("cu-motivo").value = ""; motivoCustodia();
+  $("d-custodia").showModal();
+};
+let CU_FALTAN = 0;
+// el motivo se pide si alguna carga no trae custodia, o siempre que sea monitoreo satelital (no sale móvil)
+function motivoCustodia() {
+  const mon = $("cu-empresa").value === "monitoreo";
+  $("cu-mot-l").hidden = !(CU_FALTAN || mon);
+  $("cu-motivo").placeholder = mon ? "ej. transferencia Panamericana → Loginter (origen y destino cercanos)" : "ej. pedido del cliente, mercadería de alto valor…";
+  if (mon && !$("cu-motivo").value) {
+    const bases = [...new Set(FILAS.filter((f) => SEL.has(f.id)).map((f) => f.base))];
+    $("cu-motivo").value = "Transferencia " + bases.join(" / ") + " → ";
+  }
+}
+$("cu-empresa").onchange = motivoCustodia;
+$("cu-ok").onclick = async (ev) => {
+  ev.preventDefault();
+  const empresa_id = $("cu-empresa").value; if (!empresa_id) return alert("Elegí la empresa de custodia.");
+  if (!$("cu-mot-l").hidden && $("cu-motivo").value.trim().length < 3) return alert("Poné el motivo: hay cargas que no traen custodia en el crono.");
+  try {
+    const r = await api("/api/crono-lote/custodia", { ids: [...SEL], empresa_id, motivo: $("cu-motivo").value });
+    $("d-custodia").close(); await ver(); estado(`🛡 ${r.n} carga(s) registradas con custodia (ver 🛡 Custodias)`);
+  } catch (e) { alert(e.message); }
 };
 // Mail al transporte elegido en el filtro: todas sus cargas del rango, al mail del maestro de proveedores
 $("b-mail-tte").onclick = async () => {

@@ -60,10 +60,11 @@ def _fecha_iso(s):
 
 
 # ------------------------------------------------------------------ transportes
-def transportes(solo_activos=False):
+def transportes(solo_activos=False, tipo=None):
+    """tipo: None = todos, "transporte" o "custodia" (empresas de custodia que acompañan al camión)."""
     with closing(db.con()) as c:
         filas = [dict(r) for r in c.execute("SELECT * FROM transportes ORDER BY nombre COLLATE NOCASE")]
-    return [t for t in filas if t["activo"] or not solo_activos]
+    return [t for t in filas if (t["activo"] or not solo_activos) and (not tipo or (t.get("tipo") or "transporte") == tipo)]
 
 
 def transporte(tid=None, token=None):
@@ -87,7 +88,11 @@ def guardar_transporte(datos, tid=None):
               "cuota_dia": max(0, min(500, int(float(datos.get("cuota_dia") or 0)))),
               "telefono": re.sub(r"[^\d+]", "", str(datos.get("telefono") or ""))[:20],
               "activo": 0 if str(datos.get("activo", "1")) in ("0", "false", "False") else 1,
-              "notas": _txt(datos.get("notas"), 500)}
+              "notas": _txt(datos.get("notas"), 500),
+              "tipo": "custodia" if datos.get("tipo") == "custodia" else "transporte",
+              "mail": _txt(datos.get("mail"), 200).replace(" ", "") or None}
+    if campos["mail"] and not re.fullmatch(r"[^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,}([,;][^@\s,;]+@[^@\s,;]+\.[A-Za-z]{2,})*", campos["mail"]):
+        raise Error("Revisá el mail (si son varios, separados por coma).")
     with closing(db.con()) as c, c:
         otro = c.execute("SELECT id FROM transportes WHERE nombre=? COLLATE NOCASE AND id IS NOT ?", (nombre, tid)).fetchone()
         if otro:
@@ -634,7 +639,7 @@ def estado_dia(fecha=None, transporte_id=None):
     with closing(db.con()) as c:
         movs = [dict(r) for r in c.execute("SELECT * FROM movimientos WHERE fecha=? ORDER BY creado", (fecha,))]
         usos = [dict(r) for r in c.execute("SELECT * FROM usos WHERE fecha=? AND anulado=0 ORDER BY creado", (fecha,))]
-        tts = {t["id"]: dict(t) for t in c.execute("SELECT * FROM transportes")}
+        tts = {t["id"]: dict(t) for t in c.execute("SELECT * FROM transportes WHERE COALESCE(tipo, 'transporte') <> 'custodia'")}
     eventos = sorted([("m", m["creado"], m) for m in movs] + [("u", u["creado"], u) for u in usos], key=lambda e: e[1])
     ult = {}
     for clase, _, e in eventos:
@@ -945,7 +950,7 @@ def rango(desde, hasta):
         dias = [r[0] for r in c.execute("SELECT DISTINCT fecha FROM movimientos WHERE fecha BETWEEN ? AND ? ORDER BY fecha DESC",
                                         (d0.isoformat(), d1.isoformat()))]
         tts = [{k: t[k] for k in ("id", "nombre", "nro_proveedor", "token", "cuota_dia", "telefono", "activo")}
-               for t in c.execute("SELECT * FROM transportes ORDER BY nombre COLLATE NOCASE")]
+               for t in c.execute("SELECT * FROM transportes WHERE COALESCE(tipo, 'transporte') <> 'custodia' ORDER BY nombre COLLATE NOCASE")]
     cierres = []
     for d in dias:
         e = estado_dia(d)

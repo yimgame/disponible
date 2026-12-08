@@ -59,7 +59,8 @@ def enlace(ruta):
     return base + ruta if base else ""
 
 
-def enviar(para, asunto, cuerpo_html, cuerpo_texto=None, cc=None):
+def enviar(para, asunto, cuerpo_html, cuerpo_texto=None, cc=None, adjuntos=None):
+    """adjuntos = [(nombre, bytes, "tipo/subtipo")]."""
     """Manda el mail en el momento. Devuelve None si salió, o el texto del error."""
     c = config()
     para = destinatarios(para) if isinstance(para, str) else [x for x in (para or []) if x]
@@ -78,6 +79,9 @@ def enviar(para, asunto, cuerpo_html, cuerpo_texto=None, cc=None):
         m["Cc"] = ", ".join(cc)
     m.set_content(cuerpo_texto or "Este mensaje se ve mejor en un lector de correo con HTML.")
     m.add_alternative(cuerpo_html, subtype="html")
+    for nombre, datos, mime in adjuntos or []:
+        principal, _, sub = (mime or "application/octet-stream").partition("/")
+        m.add_attachment(datos, maintype=principal, subtype=sub or "octet-stream", filename=nombre)
     try:
         puerto = int(c["mail_puerto"] or 587)
         ctx = ssl.create_default_context()

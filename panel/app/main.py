@@ -2,10 +2,12 @@
 
 Todo vive en una base SQLite (/data/disponible.db) que se crea sola. Ver README.md.
 """
+import base64
 import csv
 import io
 import json
 import os
+import re
 import secrets
 import time
 from contextlib import closing
@@ -18,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, choferes, crono, db, gcg_api, incidencias, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, custodias, db, gcg_api, incidencias, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -40,6 +42,7 @@ def _inicio():
     choferes.iniciar()
     liberaciones.iniciar()
     incidencias.iniciar()
+    custodias.iniciar()
     secretos.iniciar()
     auth.iniciar()
     respaldo.iniciar()
@@ -386,7 +389,7 @@ async def bases_post(req: Request):
 def analisis_pagina(req: Request):
     u = _requiere(req)
     return plantillas.TemplateResponse(req, "analisis.html", {"u": u, "hoy": db.hoy(),
-                                                               "transportes": logica.transportes()})
+                                                               "transportes": logica.transportes(tipo="transporte")})
 
 
 @app.get(PREFIJO + "/api/analisis")
@@ -448,7 +451,8 @@ def crono_pagina(req: Request):
     u = _requiere(req)
     return plantillas.TemplateResponse(req, "crono.html", {
         "u": u, "gestion": "gestion" in u["puede"], "bases": [b for b in logica.bases(solo_activas=True)],
-        "transportes": logica.transportes(solo_activos=True), "hoy": db.hoy(),
+        "transportes": logica.transportes(solo_activos=True, tipo="transporte"), "custodias": logica.transportes(True, "custodia"),
+        "hoy": db.hoy(),
         "columnas": [{"campo": c, "titulo": t} for c, t, _ in crono.COLUMNAS]})
 
 
@@ -563,6 +567,10 @@ async def api_crono_lote(req: Request, accion: str):
             return {"ok": True, "n": crono.borrar(b.get("ids") or [], u["usuario"])}
         if accion == "alias":
             return {"ok": True, **crono.guardar_alias(b.get("texto"), _int(b.get("transporte_id")))}
+        if accion == "historico":                  # las despachadas pasan al Histórico (salen del crono)
+            return {"ok": True, "n": crono.enviar_historico(b.get("ids") or [], u["usuario"])}
+        if accion == "custodia":                   # empresa de custodia para las cargas seleccionadas
+            return {"ok": True, "n": custodias.asignar(b.get("ids") or [], b.get("empresa_id"), b.get("motivo"), u["usuario"], u["rol"])}
     except (logica.Error, ValueError) as e:
         return _err(e)
     raise HTTPException(404)
@@ -726,6 +734,89 @@ def ayuda(req: Request):
 @app.get(PREFIJO + "/salud")
 def salud():
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ Histórico y Custodias (2026-12-08)
+def _cols_crono():
+    return [{"campo": c, "titulo": t} for c, t, _ in crono.COLUMNAS]
+
+
+@app.get(PREFIJO + "/historico", response_class=HTMLResponse)
+def historico_pagina(req: Request):
+    u = _requiere(req)
+    return plantillas.TemplateResponse(req, "historico.html", {
+        "u": u, "hoy": db.hoy(), "bases": logica.bases(), "transportes": logica.transportes(tipo="transporte"), "columnas": _cols_crono()})
+
+
+@app.get(PREFIJO + "/api/historico")
+def api_historico(req: Request, desde: str = "", hasta: str = "", base: str = "", transporte_id: str = "", texto: str = ""):
+    _requiere(req)
+    return {"ok": True, "filas": crono.historico(_fecha(desde, None), _fecha(hasta, None), base, _int(transporte_id), texto)}
+
+
+@app.post(PREFIJO + "/api/historico/volver")
+async def api_historico_volver(req: Request):
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    return {"ok": True, **crono.volver_del_historico(b.get("ids") or [], u["usuario"])}
+
+
+@app.get(PREFIJO + "/custodias", response_class=HTMLResponse)
+def custodias_pagina(req: Request):
+    u = _requiere(req)
+    return plantillas.TemplateResponse(req, "custodias.html", {
+        "u": u, "hoy": db.hoy(), "bases": logica.bases(), "empresas": logica.transportes(tipo="custodia"),
+        "columnas": _cols_crono(), "mail_activo": mail.config()["activo"]})
+
+
+@app.get(PREFIJO + "/api/custodias")
+def api_custodias(req: Request, desde: str = "", hasta: str = "", empresa_id: str = "", base: str = "", texto: str = ""):
+    _requiere(req)
+    return {"ok": True, "filas": custodias.listar(_fecha(desde, None), _fecha(hasta, None), empresa_id or None, base, texto)}
+
+
+@app.post(PREFIJO + "/api/custodias/mail")
+async def api_custodias_mail(req: Request):
+    """Le manda a la empresa de custodia sus cargas seleccionadas: tabla en el mail + el Excel (armado en el navegador)."""
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    ids = [int(x) for x in (b.get("ids") or [])][:2000]
+    filas = [f for f in custodias.listar() if f["id"] in set(ids)]
+    empresas = {f["empresa_id"] for f in filas}
+    if not filas:
+        return _err("Seleccioná cargas.")
+    if len(empresas) != 1:
+        return _err("Seleccioná cargas de una sola empresa de custodia (filtrá por empresa).")
+    if 0 in empresas:
+        return _err("Las de monitoreo satelital no van a ninguna empresa (no sale móvil).")
+    e = logica.transporte(empresas.pop())
+    para = mail.destinatarios(b.get("para") or "") or mail.destinatarios(e.get("mail") or "")
+    if not para:
+        return _err(f"{e['nombre']} no tiene mail: cargalo en Transportes.")
+    adjuntos = []
+    if b.get("xlsx"):
+        try:
+            datos = base64.b64decode(b["xlsx"], validate=True)
+            if len(datos) > 3_000_000:
+                raise ValueError
+            adjuntos.append((f"custodias-{re.sub(r'[^A-Za-z0-9_-]+', '_', e['nombre'])}-{db.hoy()}.xlsx", datos,
+                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+        except (ValueError, TypeError):
+            return _err("El Excel adjunto no es válido.")
+    cols = [("base", "BASE")] + [(c, t) for c, t, _ in crono.COLUMNAS]
+    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px"><p>Hola {mail.e(e["nombre"])}, estas son las cargas con custodia '
+              f'({len(filas)}):</p>{mail.tabla_html(cols, filas)}<p style="color:#666;font-size:12px">Enviado por '
+              f'{mail.e(u.get("nombre") or u["usuario"])} desde el Disponible de unidades.</p></div>')
+    txt = "\t".join(t for _, t in cols) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c, _ in cols) for f in filas)
+    err = mail.enviar(para, f"Cargas con custodia · {e['nombre']} · {db.hoy()}", cuerpo, txt, adjuntos=adjuntos)
+    if err:
+        return _err(err)
+    custodias.marcar_enviado(ids, u["usuario"], ", ".join(para))
+    registro.anotar("mando_mail_custodia", u["usuario"], u["rol"], e, cargas=len(filas), para=", ".join(para),
+                    carga=", ".join(f["carga"] for f in filas)[:300])
+    return {"ok": True, "mensaje": f"Mail enviado a {', '.join(para)} con {len(filas)} carga(s)" + (" y el Excel." if adjuntos else ".")}
 
 
 # ------------------------------------------------------------------ Liberaciones (solicitudes de desbloqueo)
