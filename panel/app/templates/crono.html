@@ -50,7 +50,7 @@
 
   <section class="card">
     <div class="filtros" id="lote" {% if not gestion %}hidden{% endif %}>
-      <span class="suave"><b id="n-sel">0</b> seleccionadas:</span>
+      <span class="suave"><b id="n-sel">0</b> seleccionadas <span id="ft-info" class="ft-estado"></span>:</span>
       <button type="button" data-lote="facturada">🟦 Marcar facturadas</button>
       <button type="button" data-lote="historico" title="Las cargas ya despachadas salen del crono y pasan al Histórico (mismas columnas + base)">📦 Enviar a Histórico</button>
       <button type="button" id="b-custodia" title="Registrar con qué empresa de custodia salen las cargas marcadas">🛡 Custodia</button>
@@ -159,6 +159,7 @@ td.tte .chip { font-size: .72rem; }
 </style>
 
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="{{ P }}/static/filtros.js?v=1"></script>
 <script>
 const P = "{{ P }}", GESTION = {{ 'true' if gestion else 'false' }}, HOY = "{{ hoy }}";
 const COLUMNAS = {{ columnas|tojson }};
@@ -170,7 +171,9 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const sumar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
 const guardar = (k, v) => { try { localStorage.setItem("crono-" + k, v); } catch (e) {} };
 const leer = (k) => { try { return localStorage.getItem("crono-" + k); } catch (e) { return null; } };
-let FILAS = [], SEL = new Set(), ACTUAL = null;
+let FILAS = [], VISTA = [], SEL = new Set(), ACTUAL = null;
+// filtros por columna tipo Excel (static/filtros.js): ▾ en cada encabezado
+const FT = FiltroTabla(document.querySelector("#t-crono thead tr"), [null, null, ...COLUMNAS], () => pintar());
 
 async function api(url, cuerpo) {
   const r = await fetch(P + url, cuerpo === undefined ? { credentials: "same-origin" } :
@@ -221,8 +224,11 @@ async function ver() {
 function vacia(t) { return !t || ["-", "--"].includes(String(t).trim()); }
 function pintar() {
   const cuerpo = $("t-crono").tBodies[0];
+  VISTA = FT.aplicar(FILAS);
+  $("ft-info").innerHTML = FT.activos() ? `· mostrando <b>${VISTA.length}</b> de ${FILAS.length} (${esc(FT.descripcion())}) <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : "";
   if (!FILAS.length) { cuerpo.innerHTML = '<tr><td colspan="30" class="vacio">No hay cargas en ese rango. Pegá el crono en «Cargar o actualizar el crono».</td></tr>'; return; }
-  cuerpo.innerHTML = FILAS.map((f) => {
+  if (!VISTA.length) { cuerpo.innerHTML = '<tr><td colspan="30" class="vacio">Ninguna carga pasa los filtros de las columnas.</td></tr>'; return; }
+  cuerpo.innerHTML = VISTA.map((f) => {
     const acc = GESTION ? (f.facturada ? "" : f.uso_id ? `<button type="button" data-quitar="${f.id}" title="Quitar la unidad (vuelve al disponible; la carga sigue del transporte)">✖ unidad</button>`
       : `<button type="button" data-transporte="${f.id}" title="Darle la carga a un transporte">🚚</button><button type="button" class="pri" data-asignar="${f.id}" title="Elegir la unidad del disponible">Unidad</button>`)
       + `<button type="button" data-editar="${f.id}" title="Editar">✏</button><button type="button" data-incidencia="${f.id}" title="Informar una incidencia (mail a los administradores)">⚠</button>` : "";
@@ -246,7 +252,7 @@ function pintar() {
 $("t-crono").addEventListener("change", (e) => {
   if (e.target.dataset.sel) { const id = Number(e.target.dataset.sel); e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; }
 });
-$("sel-todo").onchange = (e) => { SEL = new Set(e.target.checked ? FILAS.map((f) => f.id) : []); pintar(); };
+$("sel-todo").onchange = (e) => { SEL = new Set(e.target.checked ? VISTA.map((f) => f.id) : []); pintar(); };   // las que se ven
 document.querySelectorAll("[data-lote]").forEach((b) => b.onclick = async () => {
   if (!SEL.size) return alert("Marcá primero las cargas (casilla de la izquierda).");
   const a = b.dataset.lote;
@@ -264,14 +270,14 @@ function copiar(texto) {
   document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); return Promise.resolve();
 }
 $("b-copiar").onclick = () => {
-  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : FILAS;
+  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : VISTA;
   const tsv = [COLUMNAS.map((c) => c.titulo).join("\t"), ...filas.map((f) => COLUMNAS.map((c) => String(f[c.campo] ?? "").replace(/\t/g, " ")).join("\t"))].join("\n");
   copiar(tsv).then(() => estado(`📋 ${filas.length} carga(s) copiadas: pegalas en el mail o en el Excel`));
 };
 
 // Excel: lo que se ve (o lo seleccionado), con las mismas columnas del crono
 $("b-excel").onclick = () => {
-  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : FILAS;
+  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : VISTA;
   const cols = [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
   const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.titulo), ...filas.map((f) => cols.map((c) => f[c.campo] ?? ""))]);
   ws["!cols"] = cols.map((c) => ({ wch: c.campo === "cliente" ? 60 : Math.max(8, c.titulo.length + 2) }));

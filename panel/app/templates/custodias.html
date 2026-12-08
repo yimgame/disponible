@@ -21,7 +21,7 @@
   </section>
   <section class="card">
     <div class="filtros">
-      <span class="suave"><b id="n-sel">0</b> seleccionadas · <b id="n-tot">0</b> en la lista</span>
+      <span class="suave"><b id="n-sel">0</b> seleccionadas · <b id="n-tot">0</b> en la lista <span id="ft-info" class="ft-estado"></span></span>
       {% if 'gestion' in u.puede %}<button type="button" class="pri" id="b-mail">✉ Mail a la empresa</button>
       <button type="button" id="b-wa">💬 WhatsApp</button>{% endif %}
       <button type="button" id="b-excel">⬇ Excel</button>
@@ -33,6 +33,7 @@
   </section>
 <style>#t-c td { white-space: nowrap; } #t-c td.cli, #t-c td.mot { white-space: normal; min-width: 16rem; } #t-c .emp { font-weight: 700; }</style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="{{ P }}/static/filtros.js?v=1"></script>
 <script>const P = "{{ P }}", HOY = "{{ hoy }}", COLUMNAS = {{ columnas|tojson }},
   EMPRESAS = {{ empresas|map(attribute='id')|list|tojson }}, TELS = { {% for e in empresas %}"{{ e.id }}": "{{ e.telefono or '' }}", {% endfor %} },
   MAILS = { {% for e in empresas %}"{{ e.id }}": {{ (e.mail or '')|tojson }}, {% endfor %} };</script>
@@ -41,7 +42,9 @@
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
-let FILAS = [], SEL = new Set();
+let FILAS = [], VISTA = [], SEL = new Set();
+const FT = FiltroTabla(document.querySelector("#t-c thead tr"), [null, { campo: "empresa", titulo: "EMPRESA" }, { campo: "base", titulo: "BASE" }, ...COLUMNAS,
+  { campo: "motivo", titulo: "Motivo" }, { campo: "registro_por", titulo: "Registrada por" }, { campo: "enviado_a", titulo: "Enviada a" }], () => pintar());
 $("desde").value = restar(HOY, 6); $("hasta").value = restar(HOY, -3);
 document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => { const d = Number(b.dataset.r); $("hasta").value = d === 1 ? restar(HOY, 1) : HOY; $("desde").value = d <= 1 ? $("hasta").value : restar(HOY, d - 1); ver(); });
 ["f-emp", "f-base"].forEach((id) => $(id).onchange = ver);
@@ -52,16 +55,20 @@ async function ver() {
   est("cargando…");
   const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, empresa_id: $("f-emp").value, base: $("f-base").value, texto: $("f-txt").value });
   const d = await (await fetch(P + "/api/custodias?" + q, { credentials: "same-origin" })).json();
-  FILAS = d.filas || []; SEL.clear();
-  $("t-c").tBodies[0].innerHTML = FILAS.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}"></td><td class="emp">${esc(f.empresa)}</td><td>${esc(f.base)}</td>` +
+  FILAS = d.filas || []; SEL.clear(); pintar(); est("");
+}
+function pintar() {
+  VISTA = FT.aplicar(FILAS);
+  $("ft-info").innerHTML = FT.activos() ? `· mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : "";
+  $("t-c").tBodies[0].innerHTML = VISTA.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td class="emp">${esc(f.empresa)}</td><td>${esc(f.base)}</td>` +
     COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
     `<td class="mot">${esc(f.motivo)}</td><td class="suave">${esc((f.registrada || "").slice(5, 16).replace("T", " "))} ${esc(f.registro_por || "")}</td>` +
     `<td class="suave">${f.enviado_en ? "✉ " + esc(f.enviado_en.slice(5, 16).replace("T", " ")) : ""}</td></tr>`).join("")
     || '<tr><td colspan="45" class="vacio">No hay cargas con custodia en ese filtro.</td></tr>';
-  $("n-tot").textContent = FILAS.length; $("n-sel").textContent = 0; est("");
+  $("n-tot").textContent = FILAS.length; $("n-sel").textContent = SEL.size;
 }
 $("t-c").onchange = (e) => { const id = Number(e.target.dataset.sel); if (!id) return; e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; };
-$("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(FILAS.map((f) => f.id)) : new Set(); document.querySelectorAll("[data-sel]").forEach((x) => (x.checked = e.target.checked)); $("n-sel").textContent = SEL.size; };
+$("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(VISTA.map((f) => f.id)) : new Set(); pintar(); };
 const elegidas = () => (SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : []);
 const COLS = () => [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
 function libro(filas) {
@@ -77,7 +84,7 @@ function unaEmpresa(filas) {
   if (ids[0] === 0) { alert("Las de monitoreo satelital no van a ninguna empresa (no sale móvil)."); return null; }
   return ids[0];
 }
-$("b-excel").onclick = () => { const f = elegidas().length ? elegidas() : FILAS; XLSX.writeFile(libro(f), `custodias-${$("desde").value}-a-${$("hasta").value}.xlsx`); };
+$("b-excel").onclick = () => { const f = elegidas().length ? elegidas() : VISTA; XLSX.writeFile(libro(f), `custodias-${$("desde").value}-a-${$("hasta").value}.xlsx`); };
 if ($("b-mail")) $("b-mail").onclick = async () => {
   const filas = elegidas(), emp = unaEmpresa(filas); if (emp === null) return;
   const para = prompt(`Mandar ${filas.length} carga(s) a ${filas[0].empresa} (tabla en el mail + Excel adjunto).\n\nMail:`, MAILS[emp] || "");

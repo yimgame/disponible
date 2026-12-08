@@ -34,6 +34,7 @@
 #t-reg a.filtro { cursor: pointer; }
 </style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="{{ P }}/static/filtros.js?v=1"></script>
 <dialog id="d-carga" style="width:min(46rem,calc(100vw - 32px))">
   <form method="dialog">
     <h2 style="margin-top:0">📋 Carga <span id="c-num"></span> <span class="suave" style="font-size:.9rem" id="c-cuando"></span></h2>
@@ -50,7 +51,11 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
 const ETIQ = { tipo: "tipo", pallets: "pallets", chofer_dni: "chofer", eta: "ETA", bloqueado: "bloqueo", comentario: "comentario", motivo: "motivo",
   tipo_bloqueo: "tipo", para: "para", rango: "rango", mail: "mail", nota: "nota", patentes: "patentes", anterior: "antes", resultado: "resultado", se_desbloqueo: "se desbloqueó", nuevas: "nuevas", actualizadas: "actualizadas", cargas: "cargas", cliente: "cliente" };
-let FILAS = [];
+let FILAS = [], VISTA = [];
+const FT = FiltroTabla(document.querySelector("#t-reg thead tr"), [{ campo: "dia", titulo: "Fecha" }, { campo: "quien", titulo: "Quién" },
+  { campo: "accion_txt", titulo: "Qué" }, { campo: "transporte", titulo: "Transporte" }, { campo: "patente", titulo: "Unidad" },
+  { campo: "carga", titulo: "Carga" }, { campo: "base", titulo: "Base" }, { campo: "det", titulo: "Detalle" }], () => pintar(),
+  { valor: (f, c) => c === "dia" ? f.cuando.slice(8, 10) + "/" + f.cuando.slice(5, 7) : c === "det" ? detalle(f.detalle).replace(/<[^>]+>/g, "") : f[c] });
 const q0 = new URLSearchParams(location.search);
 $("desde").value = q0.get("desde") || restar(HOY, 6); $("hasta").value = q0.get("hasta") || HOY; $("f-txt").value = q0.get("q") || "";
 document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => {
@@ -69,14 +74,18 @@ async function ver() {
   $("estado").textContent = "cargando…";
   const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, transporte_id: $("f-tte").value, accion: $("f-acc").value, texto: $("f-txt").value });
   const r = await fetch(P + "/api/registro?" + q, { credentials: "same-origin" }); const d = await r.json();
-  FILAS = d.filas;
-  $("t-reg").tBodies[0].innerHTML = FILAS.map((f) => `<tr class="r-${esc(f.accion)}">
+  FILAS = d.filas; pintar();
+}
+function pintar() {
+  VISTA = FT.aplicar(FILAS);
+  $("t-reg").tBodies[0].innerHTML = VISTA.map((f) => `<tr class="r-${esc(f.accion)}">
     <td class="nw">${esc(f.cuando.slice(8, 10) + "/" + f.cuando.slice(5, 7) + " " + f.cuando.slice(11, 16))}</td>
     <td>${esc(f.quien || "")}<span class="rol">${esc(f.rol_txt)}</span></td><td>${esc(f.accion_txt)}</td><td>${esc(f.transporte || "")}</td>
     <td class="pat">${f.patente ? `<a class="filtro" data-q="${esc(f.patente.split(" ")[0])}">${esc(f.patente)}</a>` : ""}</td>
     <td class="nw">${f.carga ? `<a class="filtro" data-q="${esc(f.carga)}">${esc(f.carga)}</a>` : ""}${f.carga_foto ? ` <button type="button" class="chico" data-foto="${f.id}" title="Ver los datos de la carga (crono) en ese momento">🔎</button>` : ""}</td><td>${esc(f.base || "")}</td>
     <td class="det">${detalle(f.detalle)}</td></tr>`).join("") || '<tr><td colspan="8" class="vacio">No hay operaciones con ese filtro.</td></tr>';
-  $("estado").textContent = `${FILAS.length} operación(es)` + (FILAS.length >= 2000 ? " (se muestran las últimas 2000: afiná el filtro)" : "");
+  $("estado").innerHTML = (FT.activos() ? `mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : `${FILAS.length} operación(es)`)
+    + (FILAS.length >= 2000 ? " (se muestran las últimas 2000: afiná el filtro)" : "");
 }
 // tocar una patente o carga: ver toda su historia
 function verCarga(f) {
@@ -89,19 +98,19 @@ function verCarga(f) {
 $("t-reg").onclick = (e) => { const fb = e.target.closest("[data-foto]"); if (fb) { verCarga(FILAS.find((x) => String(x.id) === fb.dataset.foto)); return; } const a = e.target.closest("[data-q]"); if (!a) return; $("f-txt").value = a.dataset.q; $("f-acc").value = ""; $("f-tte").value = ""; $("desde").value = restar(HOY, 89); ver(); };
 // Excel: una fila por operación, con el detalle repartido en columnas (motivo, tipo, pallets, chofer, …)
 $("btn-xlsx").onclick = () => {
-  const extra = [...new Set(FILAS.flatMap((f) => Object.keys(f.detalle || {})))];
+  const extra = [...new Set(VISTA.flatMap((f) => Object.keys(f.detalle || {})))];
   const titulo = (k) => (ETIQ[k] || k).replace(/^./, (c) => c.toUpperCase());
   const val = (k, v) => k === "cambios" ? Object.entries(v).map(([c, x]) => `${c}: «${x.antes ?? ""}» → «${x.ahora ?? ""}»`).join(", ")
     : k === "eta" ? String(v).replace("T", " ").slice(0, 16) : typeof v === "object" ? JSON.stringify(v) : v;
   const cab = ["Fecha", "Hora", "Quién", "Rol", "Qué", "Transporte", "Unidad", "Carga", "Base", ...extra.map(titulo)];
-  const filas = FILAS.map((f) => [f.cuando.slice(0, 10), f.cuando.slice(11, 19), f.quien || "", f.rol_txt || "", f.accion_txt, f.transporte || "",
+  const filas = VISTA.map((f) => [f.cuando.slice(0, 10), f.cuando.slice(11, 19), f.quien || "", f.rol_txt || "", f.accion_txt, f.transporte || "",
     f.patente || "", f.carga || "", f.base || "", ...extra.map((k) => f.detalle && f.detalle[k] != null ? val(k, f.detalle[k]) : "")]);
   const ws = XLSX.utils.aoa_to_sheet([cab, ...filas]);
   ws["!cols"] = cab.map((c, i) => ({ wch: i === 4 ? 34 : ["Motivo", "Comentario", "Bloqueo", "Nota"].includes(c) ? 50 : Math.max(10, c.length + 2) }));
   ws["!autofilter"] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: filas.length, c: cab.length - 1 } }) };
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Registro");
   // segunda hoja: los datos de la carga (crono) de cada operación que tenga carga, como estaban en ese momento
-  const conFoto = FILAS.filter((f) => f.carga_foto);
+  const conFoto = VISTA.filter((f) => f.carga_foto);
   if (conFoto.length) {
     const cc = [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
     const ws2 = XLSX.utils.aoa_to_sheet([["Fecha", "Hora", "Qué", "Quién", ...cc.map((c) => c.titulo)],
@@ -113,7 +122,7 @@ $("btn-xlsx").onclick = () => {
 };
 $("btn-csv").onclick = () => {
   const cols = ["cuando", "quien", "rol_txt", "accion_txt", "transporte", "patente", "carga", "base"];
-  const csv = [cols.concat("detalle").join(";"), ...FILAS.map((f) => cols.map((c) => `"${String(f[c] ?? "").replace(/"/g, '""')}"`).concat(`"${JSON.stringify(f.detalle).replace(/"/g, '""')}"`).join(";"))].join("\n");
+  const csv = [cols.concat("detalle").join(";"), ...VISTA.map((f) => cols.map((c) => `"${String(f[c] ?? "").replace(/"/g, '""')}"`).concat(`"${JSON.stringify(f.detalle).replace(/"/g, '""')}"`).join(";"))].join("\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob(["﻿" + csv], { type: "text/csv" })); a.download = `registro-${$("desde").value}-a-${$("hasta").value}.csv`; a.click();
 };
 ver();

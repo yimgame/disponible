@@ -19,7 +19,7 @@
   </section>
   <section class="card">
     <div class="filtros">
-      <span class="suave"><b id="n-sel">0</b> seleccionadas · <b id="n-tot">0</b> en la lista</span>
+      <span class="suave"><b id="n-sel">0</b> seleccionadas · <b id="n-tot">0</b> en la lista <span id="ft-info" class="ft-estado"></span></span>
       <button type="button" id="b-excel">⬇ Excel</button>
       {% if 'gestion' in u.puede %}<button type="button" id="b-volver">↩ Volver al crono</button>{% endif %}
     </div>
@@ -30,13 +30,15 @@
   </section>
 <style>#t-h td { white-space: nowrap; } #t-h td.cli { white-space: normal; min-width: 18rem; } #t-h tr.fact td { background: var(--refri-bg, #e8f1fb); }</style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+<script src="{{ P }}/static/filtros.js?v=1"></script>
 <script>const P = "{{ P }}", HOY = "{{ hoy }}", COLUMNAS = {{ columnas|tojson }};</script>
 {% raw %}
 <script>
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
-let FILAS = [], SEL = new Set();
+let FILAS = [], VISTA = [], SEL = new Set();
+const FT = FiltroTabla(document.querySelector("#t-h thead tr"), [null, { campo: "base", titulo: "BASE" }, ...COLUMNAS, { campo: "enviado_por", titulo: "Enviado por" }], () => pintar());
 $("desde").value = restar(HOY, 6); $("hasta").value = HOY;
 document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => { const d = Number(b.dataset.r); $("hasta").value = d === 1 ? restar(HOY, 1) : HOY; $("desde").value = d <= 1 ? $("hasta").value : restar(HOY, d - 1); ver(); });
 ["f-base", "f-tte"].forEach((id) => $(id).onchange = ver);
@@ -46,17 +48,21 @@ async function ver() {
   $("estado").textContent = "cargando…";
   const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, base: $("f-base").value, transporte_id: $("f-tte").value, texto: $("f-txt").value });
   const d = await (await fetch(P + "/api/historico?" + q, { credentials: "same-origin" })).json();
-  FILAS = d.filas || []; SEL.clear();
-  $("t-h").tBodies[0].innerHTML = FILAS.map((f) => `<tr class="${f.facturada ? "fact" : ""}"><td><input type="checkbox" data-sel="${f.id}"></td><td>${esc(f.base)}</td>` +
+  FILAS = d.filas || []; SEL.clear(); pintar(); $("estado").textContent = "";
+}
+function pintar() {
+  VISTA = FT.aplicar(FILAS);
+  $("ft-info").innerHTML = FT.activos() ? `· mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : "";
+  $("t-h").tBodies[0].innerHTML = VISTA.map((f) => `<tr class="${f.facturada ? "fact" : ""}"><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td>${esc(f.base)}</td>` +
     COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
     `<td class="suave">${esc((f.enviado_en || "").slice(0, 16).replace("T", " "))} ${esc(f.enviado_por || "")}</td></tr>`).join("")
     || '<tr><td colspan="40" class="vacio">No hay cargas en el histórico con ese filtro.</td></tr>';
-  $("n-tot").textContent = FILAS.length; $("n-sel").textContent = 0; $("estado").textContent = "";
+  $("n-tot").textContent = FILAS.length; $("n-sel").textContent = SEL.size;
 }
 $("t-h").onchange = (e) => { const id = Number(e.target.dataset.sel); if (!id) return; e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; };
-$("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(FILAS.map((f) => f.id)) : new Set(); document.querySelectorAll("[data-sel]").forEach((x) => (x.checked = e.target.checked)); $("n-sel").textContent = SEL.size; };
+$("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(VISTA.map((f) => f.id)) : new Set(); pintar(); };
 $("b-excel").onclick = () => {
-  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : FILAS;
+  const filas = SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : VISTA;
   const cols = [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
   const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.titulo), ...filas.map((f) => cols.map((c) => f[c.campo] ?? ""))]);
   ws["!cols"] = cols.map((c) => ({ wch: c.campo === "cliente" ? 60 : Math.max(8, c.titulo.length + 2) }));
