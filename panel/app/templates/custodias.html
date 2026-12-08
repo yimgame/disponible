@@ -71,7 +71,18 @@ $("t-c").onchange = (e) => { const id = Number(e.target.dataset.sel); if (!id) r
 $("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(VISTA.map((f) => f.id)) : new Set(); pintar(); };
 const elegidas = () => (SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : []);
 const COLS = () => [{ campo: "base", titulo: "BASE" }, ...COLUMNAS, { campo: "empresa", titulo: "EMPRESA CUSTODIA" }, { campo: "custodia_fecha", titulo: "FECHA CUSTODIA" }, { campo: "custodia_hora", titulo: "HORA CUSTODIA" }];
+// a la empresa de custodia se le informa hasta 150 km (más km requieren autorización del JRT)
+const KM_MAX = 150;
+function kmNum(t) {
+  const m = String(t || "").match(/^\s*([\d.,]+)\s*KM\s*$/i); if (!m) return null;
+  let n = m[1];
+  if (n.includes(",") && n.includes(".")) n = n.lastIndexOf(",") > n.lastIndexOf(".") ? n.replace(/\./g, "").replace(",", ".") : n.replace(/,/g, "");
+  else if (n.includes(",")) n = n.split(",").pop().length === 3 ? n.replace(/,/g, "") : n.replace(",", ".");
+  const v = parseFloat(n); return isNaN(v) ? null : v;
+}
+const topeKm = (f) => Object.fromEntries(Object.entries(f).map(([k, v]) => { const km = typeof v === "string" ? kmNum(v) : null; return [k, km !== null && km > KM_MAX ? `${KM_MAX} KM` : v]; }));
 function libro(filas) {
+  filas = filas.map(topeKm);
   const cols = COLS();
   const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.titulo), ...filas.map((f) => cols.map((c) => f[c.campo] ?? ""))]);
   ws["!cols"] = cols.map((c) => ({ wch: c.campo === "cliente" ? 60 : Math.max(8, c.titulo.length + 2) }));

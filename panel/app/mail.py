@@ -132,6 +132,7 @@ PLANTILLAS = {
         "titulo": "Cargas a la empresa de custodia", "vars": "{base} {empresa} {cantidad} {fecha} {usuario}",
         "asunto": "Cargas con custodia {base} · {empresa} · {fecha}",
         "cuerpo": "Estimados,\n\nLes enviamos las cargas que requieren custodia en {base} ({cantidad}). El detalle está a continuación y en el Excel adjunto.\n\n"
+                  "Los servicios de custodia son siempre hasta 150 km. Los servicios de más km requieren autorización del JRT.\n\n"
                   "Ante cualquier consulta quedamos a disposición.\n\nSaludos cordiales,\n{usuario}"},
     "desbloqueo": {
         "titulo": "Desbloqueo (aviso al JRT)", "vars": "{aviso} {aviso_corto} {transporte} {patentes} {chofer} {motivo} {fecha} {usuario}",

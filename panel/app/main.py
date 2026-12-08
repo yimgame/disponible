@@ -784,7 +784,7 @@ async def api_custodias_mail(req: Request):
     u = _requiere(req, "gestion")
     b = await req.json()
     ids = [int(x) for x in (b.get("ids") or [])][:2000]
-    filas = [f for f in custodias.listar() if f["id"] in set(ids)]
+    filas = [custodias.tope_km(f) for f in custodias.listar() if f["id"] in set(ids)]   # distancias > 150 km → «150 KM»
     empresas = {f["empresa_id"] for f in filas}
     if not filas:
         return _err("Seleccioná cargas.")

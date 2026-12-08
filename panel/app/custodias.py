@@ -6,6 +6,7 @@ custodia (columna CUSTODIA vacía) pide el motivo. Quedan registradas acá; desd
 empresa sus cargas por mail (Excel con las columnas del crono, como a los transportes) o por WhatsApp.
 """
 import json
+import re
 from contextlib import closing
 
 from . import crono, db, logica, registro
@@ -18,6 +19,36 @@ CREATE TABLE IF NOT EXISTS custodias (
     UNIQUE (crono_id));
 CREATE INDEX IF NOT EXISTS custodias_empresa ON custodias(empresa_id, fecha_p_iso);
 """
+
+
+KM_MAX = 150                                  # los servicios de custodia son hasta 150 km (más km: autoriza el JRT)
+_KM_RE = re.compile(r"^\s*([\d.,]+)\s*KM\s*$", re.I)
+
+
+def _km(texto):
+    """«1,152.8 KM» → 1152.8; None si el texto no es una distancia."""
+    m = _KM_RE.match(str(texto or ""))
+    if not m:
+        return None
+    n = m.group(1)
+    if "," in n and "." in n:                     # el último separador es el decimal: 1,152.8 o 1.152,8
+        n = n.replace(".", "").replace(",", ".") if n.rfind(",") > n.rfind(".") else n.replace(",", "")
+    elif "," in n:
+        n = n.replace(",", "") if len(n.split(",")[-1]) == 3 else n.replace(",", ".")
+    try:
+        return float(n)
+    except ValueError:
+        return None
+
+
+def tope_km(fila):
+    """Copia de la fila para mandarle a la empresa de custodia: las distancias de más de 150 km van como «150 KM»."""
+    f = dict(fila)
+    for k, v in fila.items():
+        km = _km(v) if isinstance(v, str) else None
+        if km is not None and km > KM_MAX:
+            f[k] = f"{KM_MAX} KM"
+    return f
 
 
 def iniciar():
