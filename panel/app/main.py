@@ -807,6 +807,7 @@ async def api_custodias_mail(req: Request):
             return _err("El Excel adjunto no es válido.")
     cols = [("base", "BASE")] + [(c, t) for c, t, _ in crono.COLUMNAS]
     asunto, intro, intro_txt = mail.plantilla("custodia", empresa=e["nombre"], cantidad=len(filas), fecha=db.hoy(),
+                                              base=", ".join(sorted({f["base"] for f in filas if f.get("base")})),
                                               usuario=u.get("nombre") or u["usuario"])
     cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{mail.tabla_html(cols, filas)}'
               f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')
@@ -936,6 +937,7 @@ async def api_crono_mail(req: Request):
     d0, d1 = b.get("desde") or "", b.get("hasta") or ""
     rango = f"del {d0[8:10]}/{d0[5:7]} al {d1[8:10]}/{d1[5:7]}" if d0 and d1 else ""
     asunto, intro, intro_txt = mail.plantilla("transporte", empresa=t["nombre"], cantidad=len(filas), rango=rango, fecha=db.hoy(),
+                                              base=", ".join(sorted({f["base"] for f in filas if f.get("base")})) or (b.get("base") or ""),
                                               usuario=u.get("nombre") or u["usuario"])
     cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{mail.tabla_html([("base", "BASE")] + cols, filas)}'
               f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')

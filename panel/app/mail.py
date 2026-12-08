@@ -120,18 +120,18 @@ e = html.escape
 
 # ------------------------------------------------------------------ plantillas de los mails (2026-12-08)
 # Asunto y texto de cada mail, editables en ⚙ → ✉ Mail. El detalle (tabla del crono / datos de la unidad y documentos)
-# se agrega solo debajo del texto. Variables: {empresa} {cantidad} {rango} {fecha} {usuario} y, en desbloqueo,
+# se agrega solo debajo del texto. Variables: {base} {empresa} {cantidad} {rango} {fecha} {usuario} y, en desbloqueo,
 # {transporte} {patentes} {chofer} {motivo} {aviso}.
 PLANTILLAS = {
     "transporte": {
-        "titulo": "Crono al transporte", "vars": "{empresa} {cantidad} {rango} {fecha} {usuario}",
-        "asunto": "Cronograma de cargas {rango} · {empresa}",
-        "cuerpo": "Estimados,\n\nLes enviamos el cronograma de cargas asignadas {rango} ({cantidad} cargas). El detalle está a continuación.\n\n"
+        "titulo": "Crono al transporte", "vars": "{base} {empresa} {cantidad} {rango} {fecha} {usuario}",
+        "asunto": "Cronograma de cargas {base} {rango} · {empresa}",
+        "cuerpo": "Estimados,\n\nLes enviamos el cronograma de cargas asignadas en {base} {rango} ({cantidad} cargas). El detalle está a continuación.\n\n"
                   "Ante cualquier consulta quedamos a disposición.\n\nSaludos cordiales,\n{usuario}"},
     "custodia": {
-        "titulo": "Cargas a la empresa de custodia", "vars": "{empresa} {cantidad} {fecha} {usuario}",
-        "asunto": "Cargas con custodia · {empresa} · {fecha}",
-        "cuerpo": "Estimados,\n\nLes enviamos las cargas que requieren custodia ({cantidad}). El detalle está a continuación y en el Excel adjunto.\n\n"
+        "titulo": "Cargas a la empresa de custodia", "vars": "{base} {empresa} {cantidad} {fecha} {usuario}",
+        "asunto": "Cargas con custodia {base} · {empresa} · {fecha}",
+        "cuerpo": "Estimados,\n\nLes enviamos las cargas que requieren custodia en {base} ({cantidad}). El detalle está a continuación y en el Excel adjunto.\n\n"
                   "Ante cualquier consulta quedamos a disposición.\n\nSaludos cordiales,\n{usuario}"},
     "desbloqueo": {
         "titulo": "Desbloqueo (aviso al JRT)", "vars": "{aviso} {aviso_corto} {transporte} {patentes} {chofer} {motivo} {fecha} {usuario}",
