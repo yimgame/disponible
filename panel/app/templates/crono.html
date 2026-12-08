@@ -129,9 +129,8 @@
       <thead><tr><th>Carga</th><th>Base</th><th>Presentación</th><th>Custodia en el crono</th><th>Fecha custodia</th><th>Hora</th></tr></thead>
       <tbody></tbody></table></div>
     <div class="fila-form" style="gap:.5rem;align-items:end">
-      <span class="suave">Misma para todas:</span>
+      <span class="suave">Misma para todas <small>(se copia sola a cada carga; después retocás la que tenga otro horario)</small>:</span>
       <label>Fecha <input type="date" id="cu-fecha"></label><label>Hora <input type="time" id="cu-hora" step="300"></label>
-      <button type="button" id="cu-todas">Aplicar a todas</button>
     </div>
     <label id="cu-mot-l" hidden>Motivo <span class="suave">(algunas cargas no traen custodia en el crono)</span>
       <textarea id="cu-motivo" rows="2" maxlength="300" style="width:100%" placeholder="ej. pedido del cliente, mercadería de alto valor…"></textarea></label>
@@ -348,13 +347,14 @@ function motivoCustodia() {
   }
 }
 $("cu-empresa").onchange = motivoCustodia;
-// «Aplicar a todas»: copia la fecha / hora de arriba a cada carga (después se puede retocar una por una)
-$("cu-todas").onclick = () => {
-  document.querySelectorAll("#cu-tabla tbody tr").forEach((tr) => {
-    if ($("cu-fecha").value) tr.querySelector(".cu-f").value = $("cu-fecha").value;
-    if ($("cu-hora").value) tr.querySelector(".cu-h").value = $("cu-hora").value;
-  });
-};
+// «Misma para todas»: lo que se escribe arriba se copia solo a cada carga, menos a las que el analista ya retocó a mano
+function copiarATodas(campo) {
+  const v = $(campo === "f" ? "cu-fecha" : "cu-hora").value; if (!v) return;
+  document.querySelectorAll(`#cu-tabla .cu-${campo}`).forEach((i) => { if (!i.dataset.tocado) i.value = v; });
+}
+$("cu-fecha").addEventListener("input", () => copiarATodas("f"));
+$("cu-hora").addEventListener("input", () => copiarATodas("h"));
+$("cu-tabla").addEventListener("input", (e) => { if (e.target.matches(".cu-f, .cu-h")) e.target.dataset.tocado = "1"; });
 $("cu-ok").onclick = async (ev) => {
   ev.preventDefault();
   const empresa_id = $("cu-empresa").value; if (!empresa_id) return alert("Elegí la empresa de custodia.");
