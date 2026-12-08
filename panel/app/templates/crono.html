@@ -55,6 +55,8 @@
       <button type="button" data-lote="no_facturada">Quitar facturada</button>
       <button type="button" id="b-copiar">📋 Copiar (para mail / Excel)</button>
       <button type="button" id="b-excel" title="Baja lo que ves (o lo seleccionado) como .xlsx">⬇ Excel</button>
+      <button type="button" id="b-custodias" title="Subí el Excel de JD (A = Nº carga, D = Referencia = custodia): completa la custodia de las cargas del crono">🛡 Custodias JD</button>
+      <input type="file" id="f-custodias" accept=".xlsx,.xls,.csv" hidden>
       <button type="button" id="b-mail-tte" title="Elegí un transporte en el filtro: le manda todas sus cargas del rango al mail del maestro">✉ Mail al transporte</button>
       <button type="button" class="mal" data-lote="borrar">🗑 Borrar</button>
     </div>
@@ -256,6 +258,32 @@ $("b-excel").onclick = () => {
   const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, "Crono");
   XLSX.writeFile(wb, `crono-${$("f-base").value}-${$("desde").value}-a-${$("hasta").value}.xlsx`);
   estado(`⬇ ${filas.length} carga(s) en Excel`);
+};
+// Custodias del exporte de JD: columna A = Nº carga (viaje), D = Referencia (la custodia, si tiene).
+// Se lee en el navegador y se mandan solo los pares con custodia; primero muestra qué cambia y después aplica.
+$("b-custodias").onclick = () => { $("f-custodias").value = ""; $("f-custodias").click(); };
+$("f-custodias").onchange = async () => {
+  const a = $("f-custodias").files[0]; if (!a) return;
+  try {
+    const wb = XLSX.read(await a.arrayBuffer(), { dense: true });
+    const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, raw: true, defval: "" });
+    // columnas por título (Nº carga / viaje, Referencia / custodia); si no hay títulos reconocibles, A y D
+    let iC = 0, iR = 3, desde = 0;
+    for (let k = 0; k < Math.min(10, filas.length); k++) {
+      const t = filas[k].map((x) => String(x).toLowerCase());
+      const c = t.findIndex((x) => /carga|viaje/.test(x)), r = t.findIndex((x) => /referencia|custodia/.test(x));
+      if (c >= 0 && r >= 0) { iC = c; iR = r; desde = k + 1; break; }
+    }
+    const pares = filas.slice(desde).map((f) => [f[iC], String(f[iR] ?? "").trim()]).filter(([c, r]) => String(c).trim() && r && r !== "-" && r !== "--");
+    const leidas = filas.length - desde;
+    if (!pares.length) { alert(`El archivo trae ${leidas} cargas pero ninguna con custodia (la columna Referencia está vacía).`); return; }
+    const sim = await api("/api/crono/custodias", { pares, simular: true });
+    const muestra = sim.muestra.slice(0, 15).map((m) => `  ${m.carga} (${m.base}): ${m.antes || "—"} → ${m.ahora}`).join("\n");
+    if (!sim.cambian) { alert(`${sim.en_archivo} carga(s) con custodia en el archivo · ${sim.coinciden} están en el crono · ninguna cambia.`); return; }
+    if (!confirm(`Custodias JD: ${leidas} cargas en el archivo, ${sim.en_archivo} con custodia.\n${sim.coinciden} están en el crono (${sim.sin_crono} no) y ${sim.cambian} cambian:\n\n${muestra}${sim.cambian > 15 ? "\n  …" : ""}\n\n¿Aplicar?`)) return;
+    const r = await api("/api/crono/custodias", { pares, simular: false });
+    await ver(); estado(`🛡 Custodias JD: ${r.cambian} carga(s) actualizadas (queda en el Registro)`);
+  } catch (er) { alert(er.message); }
 };
 // Mail al transporte elegido en el filtro: todas sus cargas del rango, al mail del maestro de proveedores
 $("b-mail-tte").onclick = async () => {

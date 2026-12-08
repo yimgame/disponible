@@ -484,6 +484,52 @@ def reasignar(cid, patente, usuario, rol="analista", transporte_id=None, motivo=
         raise
 
 
+def _num_carga(v):
+    """Nº de carga como texto: Excel lo trae como número (2.2565842E7 → 22565842)."""
+    s = str(v if v is not None else "").strip()
+    try:
+        f = float(s)
+        if f.is_integer():
+            s = str(int(f))
+    except ValueError:
+        pass
+    return re.sub(r"\s+", "", s)
+
+
+def importar_custodias(pares, usuario, simular=True):
+    """Custodias del exporte de JD (A = Nº carga, D = Referencia = custodia). Solo pone la custodia donde la referencia
+    trae dato; si viene vacía no borra la que ya tenía la carga. pares = [[carga, referencia], ...]."""
+    nuevas = {}
+    for p in pares or []:
+        if not isinstance(p, (list, tuple)) or len(p) < 2:
+            continue
+        c, r = _num_carga(p[0]), str(p[1] if p[1] is not None else "").strip()[:120]
+        if c and r and r not in ("-", "--"):
+            nuevas[c] = r
+    filas = []
+    claves = list(nuevas)
+    with closing(db.con()) as c:
+        for i in range(0, len(claves), 500):
+            lote = claves[i:i + 500]
+            filas += [dict(r) for r in c.execute(
+                f"SELECT id, carga, base, custodia FROM crono WHERE carga IN ({','.join('?' * len(lote))})", lote)]
+    cambios = [f for f in filas if (f["custodia"] or "").strip() != nuevas[f["carga"]]]
+    if not simular and cambios:
+        ahora = db.ahora_iso()
+        with closing(db.con()) as c, c:
+            for f in cambios:
+                c.execute("UPDATE crono SET custodia=?, actualizado=?, actualizado_por=? WHERE id=?",
+                          (nuevas[f["carga"]], ahora, usuario, f["id"]))
+        registro.anotar("importo_custodias", usuario, "analista", cargas=len(cambios), en_archivo=len(nuevas),
+                        detalle_cargas=", ".join(f"{f['carga']} ({f['base']}): {nuevas[f['carga']]}" for f in cambios[:60])
+                        + (" …" if len(cambios) > 60 else ""))
+    encontradas = {f["carga"] for f in filas}
+    return {"en_archivo": len(nuevas), "coinciden": len(encontradas), "cambian": len(cambios),
+            "sin_crono": len(nuevas) - len(encontradas), "simulado": simular,
+            "muestra": [{"carga": f["carga"], "base": f["base"], "antes": f["custodia"] or "", "ahora": nuevas[f["carga"]]}
+                        for f in cambios[:40]]}
+
+
 def asignar_transporte(cid, transporte_id, usuario):
     """El analista (dueño de la carga) se la da a un transporte; después el coordinador o el analista eligen la unidad.
     transporte_id vacío = sacarle la carga al transporte (si no tiene unidad asignada)."""

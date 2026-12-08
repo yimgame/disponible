@@ -477,6 +477,15 @@ async def api_crono_importar(req: Request):
         return _err(e)
 
 
+@app.post(PREFIJO + "/api/crono/custodias")
+async def api_crono_custodias(req: Request):
+    """Custodias del Excel de JD (A = Nº carga, D = Referencia): el navegador lee el archivo y manda solo los pares con dato."""
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    return {"ok": True, **crono.importar_custodias(b.get("pares") or [], u["usuario"], b.get("simular", True) is not False)}
+
+
 @app.get(PREFIJO + "/api/crono/para-unidad")
 def api_crono_para_unidad(req: Request, patente: str, base: str = "", fecha: str = ""):
     """«Asignar» de una unidad: al elegir la base, las cargas de esa base pendientes de unidad (con sus avisos)."""
