@@ -134,3 +134,8 @@ body.vista-solapas .grid2 { display: block; }
 body.vista-solapas [data-solapa]:not(.activa) { display: none !important; }
 body.vista-solapas [data-solapa].activa { border-top-left-radius: 0; }
 @media (max-width: 40rem) { .solapas button { padding: .45rem .6rem; font-size: .85rem; } }
+
+/* selector de tema en el menú del usuario */
+.tema-sel { display: flex; gap: .25rem; padding: .2rem .6rem .4rem; }
+.tema-sel button { flex: 1; padding: .35rem .4rem; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
+.tema-sel button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }

@@ -5,7 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>{% block titulo %}Disponible de unidades{% endblock %}</title>
-<link rel="stylesheet" href="{{ P }}/static/panel.css?v=6">
+<script>/* tema elegido por la persona (☀ claro / 🌙 oscuro / automático = el del sistema); se guarda en este navegador */
+try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
+<link rel="stylesheet" href="{{ P }}/static/panel.css?v=7">
 </head>
 <body>
 <header class="barra">
@@ -35,6 +37,9 @@
         <a href="{{ P }}/usuarios">👥 Usuarios</a>
         <a href="{{ P }}/integraciones">🔌 Integraciones (n8n / IA)</a>
         {% endif %}
+        <span class="menu-titulo">Tema</span>
+        <div class="tema-sel" role="group" aria-label="Tema">
+          <button type="button" data-tema="light">☀ Claro</button><button type="button" data-tema="dark">🌙 Oscuro</button><button type="button" data-tema="">🖥 Auto</button></div>
         <span class="menu-titulo">Mi cuenta</span>
         <a href="{{ P }}/cuenta">Cambiar mi contraseña</a>
         <form method="post" action="{{ P }}/salir"><button class="link">Salir</button></form>
@@ -45,6 +50,14 @@
 </header>
 <main>{% block contenido %}{% endblock %}</main>
 <script>
+// tema: claro / oscuro / auto (el del sistema)
+(() => { const marcar = () => { const t = document.documentElement.dataset.theme || "";
+    document.querySelectorAll("[data-tema]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.tema === t))); };
+  document.querySelectorAll("[data-tema]").forEach((b) => b.onclick = () => {
+    const t = b.dataset.tema; if (t) document.documentElement.dataset.theme = t; else delete document.documentElement.dataset.theme;
+    try { t ? localStorage.setItem("disp_tema", t) : localStorage.removeItem("disp_tema"); } catch (e) {}
+    marcar(); window.dispatchEvent(new Event("tema")); });
+  marcar(); })();
 // cerrar el menú del usuario al tocar afuera o con Escape
 (() => { const m = document.getElementById("menu-usuario"); if (!m) return;
   document.addEventListener("click", (e) => { if (m.open && !m.contains(e.target)) m.open = false; });

@@ -4,6 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Disponible</title>
+<script>/* tema elegido por la persona (☀ claro / 🌙 oscuro / automático = el del sistema); se guarda en este navegador */
+try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
 <style>
   /* Formulario de campo: una columna, botones grandes para el pulgar, colores de semáforo para el estado */
   :root {
@@ -14,9 +16,14 @@
     --mono: "JetBrains Mono", ui-monospace, Consolas, monospace;
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #121614; --card: #1b201d; --fg: #e6ece7; --muted: #9aa79f; --line: #2c342f;
+    :root:not([data-theme="light"]) { --bg: #121614; --card: #1b201d; --fg: #e6ece7; --muted: #9aa79f; --line: #2c342f;
       --accent: #3fa774; --accent-fg: #0d1410; --refri: #6aa8ef; --seco: #e0aa48; --bad: #f08a80; --bad-bg: #3a1f1d; --ok-bg: #1d3327; --warn: #f1c35e; --warn-bg: #3a2f14; color-scheme: dark; }
   }
+  :root[data-theme="dark"] { --bg: #121614; --card: #1b201d; --fg: #e6ece7; --muted: #9aa79f; --line: #2c342f;
+      --accent: #3fa774; --accent-fg: #0d1410; --refri: #6aa8ef; --seco: #e0aa48; --bad: #f08a80; --bad-bg: #3a1f1d; --ok-bg: #1d3327; --warn: #f1c35e; --warn-bg: #3a2f14; color-scheme: dark; }
+  .tema { position: absolute; top: 1rem; right: 16px; border: 1px solid var(--line); background: var(--card); color: var(--fg);
+    border-radius: 999px; padding: .3rem .6rem; font-size: 1rem; cursor: pointer; }
+  header { position: relative; padding-right: 3rem; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.4 var(--sans); }
   main { max-width: 34rem; margin: 0 auto; padding: 1rem 16px 3rem; display: grid; gap: 1rem; }
@@ -123,6 +130,7 @@
 <body>
 <main>
   <header>
+    <button type="button" class="tema" id="b-tema" title="Tema claro / oscuro / automático"></button>
     <h1 id="titulo">Disponible</h1>
     <p id="sub">Cargando…</p>
   </header>
@@ -682,6 +690,14 @@ cargar().then(() => {
   let t0 = null; try { t0 = sessionStorage.getItem('tab'); } catch (e) {}
   if (t0 === 'crono' || t0 === 'choferes') tab(t0);
 });
+
+// tema: toca para pasar automático → claro → oscuro (se guarda en este celular)
+(() => { const b = document.getElementById("b-tema"), R = document.documentElement, ORDEN = ["", "light", "dark"], ICO = { "": "🖥", light: "☀", dark: "🌙" };
+  const pintarB = () => { const t = R.dataset.theme || ""; b.textContent = ICO[t]; b.title = "Tema: " + ({ "": "automático", light: "claro", dark: "oscuro" })[t] + " (tocá para cambiar)"; };
+  b.onclick = () => { const t = ORDEN[(ORDEN.indexOf(R.dataset.theme || "") + 1) % 3];
+    if (t) R.dataset.theme = t; else delete R.dataset.theme;
+    try { t ? localStorage.setItem("disp_tema", t) : localStorage.removeItem("disp_tema"); } catch (e) {} pintarB(); };
+  pintarB(); })();
 </script>
 </body>
 </html>

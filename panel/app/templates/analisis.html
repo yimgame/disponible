@@ -245,6 +245,7 @@ $("btn-csv").onclick = () => { location.href = `${P}/analisis.csv?${params()}`; 
 $("btn-imp").onclick = () => window.print();
 $("det-cerrar").onclick = () => ($("detalle").hidden = true);
 matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => datos && pintar());
+addEventListener("tema", () => datos && pintar());
 const h = fechaAR(); $("desde").value = sumarDias(h, -29); $("hasta").value = h; ver();
 </script>
 {% endblock %}
