@@ -101,6 +101,7 @@
   .ch .bloq { color: var(--bad); font-weight: 700; font-size: .9rem; margin: 0; }
   .cr { background: var(--bg); border-radius: 10px; padding: .7rem .8rem; display: grid; gap: .3rem; border-left: 4px solid var(--accent); }
   .cr.fact { border-left-color: var(--refri); opacity: .75; }
+  .cross-aviso { background: color-mix(in srgb, var(--warn) 14%, transparent); border: 1px solid var(--warn); border-radius: 8px; padding: .45rem .6rem; font-size: .9rem; }
   .cr .t { display: flex; justify-content: space-between; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
   .cr .num { font-family: var(--mono); font-weight: 800; font-size: 1.05rem; }
   .cr .cuando { font-weight: 700; }
@@ -453,19 +454,22 @@ async function cargarCrono() {
       const eq = [f.tractor, f.semi].filter(Boolean).join(' + ');
       return cab + `<div class="cr ${f.facturada ? 'fact' : ''}">
         <div class="t"><span class="num">Carga ${esc(f.carga)}</span><span class="cuando">🕒 ${esc(f.fecha_p || '')} ${esc(f.hora_p || '')} · ${esc(f.base)}</span></div>
+        ${f.cross && f.cross.length ? `<div class="cross-aviso">🔀 <b>CROSS DOCKING</b> — carga en ${f.cross.length} bases, en este orden:
+          ${f.cross.map((x, i) => `<b>${i + 1}. ${esc(x.base)}</b> ${esc(x.fecha_p || '')} ${esc(x.hora_p || '')}${x.id === f.id ? ' (esta)' : ''}${x.custodia_nota && x.id !== f.id ? ` <small>· 🛡 ${esc(x.custodia_nota)}</small>` : ''}`).join(' → ')}
+          <br><small>La unidad que asignes va a todas.</small></div>` : ''}
         ${f.cliente ? `<div class="cli">${esc(f.cliente)}</div>` : ''}
         <div class="d">${f.pl ? `<span><b>${esc(f.pl)}</b> pallets</span>` : ''}${f.kg ? `<span><b>${esc(f.kg)}</b> kg</span>` : ''}
           ${f.temp ? `<span>${esRefri(f.temp) ? '❄ ' : ''}${esc(f.temp)}</span>` : ''}
           ${f.fecha_t || f.hora_t ? `<span>Turno: <b>${esc(f.fecha_t || '')} ${esc(f.hora_t || '')}</b></span>` : ''}
           ${f.observacion ? `<span>${esc(f.observacion)}</span>` : ''}
           ${f.custodia && !['-', '--'].includes(f.custodia.trim()) ? `<span>Custodia: <b>${esc(f.custodia)}</b></span>` : ''}
-          ${f.custodia_nota ? `<span>${esc(f.custodia_nota)}</span>` : ''}</div>
-        <div class="d">${eq ? `<span class="eq">${esc(eq)}</span>` : ''}${f.chofer || f.dni ? `<span>👤 ${esc(f.chofer || '')} ${f.dni ? '· DNI ' + esc(f.dni) : ''}</span>` : ''}
+          ${f.custodia_nota ? `<span>🛡 <b>${esc(f.custodia_nota)}</b></span>` : ''}</div>
+        <div class="d">${eq ? `<span class="eq">${esc(eq)}</span>` : ''}${f.chofer || f.dni ? `<span>👤 ${[esc(f.chofer || ''), f.dni ? 'DNI ' + esc(f.dni) : ''].filter(Boolean).join(' · ')}</span>` : ''}
           ${f.facturada ? '<span>🟦 facturada</span>' : ''}</div>
         ${!f.facturada && !f.uso_id && (!(f.tractor || '').trim() || ['-', '--'].includes((f.tractor || '').trim()))
             ? `<div><button type="button" class="accion pri" data-unidad-para="${f.id}">🚛 Asignar unidad</button></div><div class="eleg" data-eleg-carga="${f.id}" hidden></div>` : ''}
         <div class="bots">
-          <button type="button" class="accion" data-editar="${f.id}" ${f.facturada || !f.uso_id ? 'disabled title="sin unidad asignada"' : ''}>✏️ Editar</button>
+          <button type="button" class="accion" data-editar="${f.uso_id ? f.id : (f.cross_uso_id || f.id)}" ${f.facturada || !(f.uso_id || f.cross_uso_id) ? 'disabled title="sin unidad asignada"' : ''}>✏️ Editar</button>
           <button type="button" class="accion" data-copiar="${f.id}">📋 Copiar</button>
           <button type="button" class="accion wa" data-wa="${f.id}" title="${f.celular ? 'a ' + esc(f.chofer || f.dni) + ' (' + esc(f.celular) + ')' : 'el chofer no tiene celular: cargalo en Choferes'}">💬 WhatsApp</button>
         </div></div>`;
@@ -535,10 +539,13 @@ function textoCarga(f) {
   l.push([f.pl && `${f.pl} pallets`, f.kg && `${f.kg} kg`, f.temp && (esRefri(f.temp) ? '❄ ' : '') + f.temp].filter(Boolean).join(' · '));
   if (f.fecha_t || f.hora_t) l.push(`Turno: ${f.fecha_t || ''} ${f.hora_t || ''}`.trim());
   if (f.observacion) l.push(`Obs.: ${f.observacion}`);
-  if (f.custodia && !['-', '--'].includes(f.custodia.trim())) l.push(`Custodia: ${f.custodia}${f.custodia_nota ? ' (' + f.custodia_nota + ')' : ''}`);
+  const cust = f.custodia && !['-', '--'].includes(f.custodia.trim()) ? f.custodia : '';
+  if (cust || f.custodia_nota) l.push('🛡 Custodia: ' + [cust, f.custodia_nota].filter(Boolean).join(' · '));
   if (eq) l.push(`Unidad: ${eq}`);
   if (f.chofer || f.dni) l.push('Chofer: ' + [f.chofer, f.dni && 'DNI ' + f.dni].filter(Boolean).join(' · '));
-  return l.filter(Boolean).join('\n');
+  if (f.cross && f.cross.length) l.splice(2, 0, '🔀 CROSS DOCKING: ' + f.cross.map((x, i) => `${i + 1}. ${x.base} ${x.fecha_p || ''} ${x.hora_p || ''}`.trim()).join(' → '));
+  const cuerpo = l.filter(Boolean).join('\n');
+  return f.link_chofer ? cuerpo + '\n\n👉 Ver la carga: ' + location.origin + f.link_chofer : cuerpo;
 }
 // Argentina: 54 9 + área + número (sin 0 ni 15). Si ya viene con 54, se respeta.
 const waNumero = (c) => { let d = String(c || '').replace(/\D/g, ''); if (!d) return ''; if (d.startsWith('54')) return d; return '549' + d.replace(/^0/, ''); };

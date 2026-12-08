@@ -570,7 +570,8 @@ async def api_crono_lote(req: Request, accion: str):
         if accion == "historico":                  # las despachadas pasan al Histórico (salen del crono)
             return {"ok": True, "n": crono.enviar_historico(b.get("ids") or [], u["usuario"])}
         if accion == "custodia":                   # empresa de custodia para las cargas seleccionadas
-            return {"ok": True, "n": custodias.asignar(b.get("ids") or [], b.get("empresa_id"), b.get("motivo"), u["usuario"], u["rol"])}
+            return {"ok": True, "n": custodias.asignar(b.get("ids") or [], b.get("empresa_id"), b.get("motivo"), u["usuario"], u["rol"],
+                                                      b.get("fecha"), b.get("hora"))}
     except (logica.Error, ValueError) as e:
         return _err(e)
     raise HTTPException(404)
@@ -789,8 +790,8 @@ async def api_custodias_mail(req: Request):
         return _err("Seleccioná cargas.")
     if len(empresas) != 1:
         return _err("Seleccioná cargas de una sola empresa de custodia (filtrá por empresa).")
-    if 0 in empresas:
-        return _err("Las de monitoreo satelital no van a ninguna empresa (no sale móvil).")
+    if 0 in empresas or -1 in empresas:
+        return _err("Las de monitoreo satelital o «cross: pide otra base» no van a ninguna empresa desde acá.")
     e = logica.transporte(empresas.pop())
     para = mail.destinatarios(b.get("para") or "") or mail.destinatarios(e.get("mail") or "")
     if not para:
@@ -995,8 +996,19 @@ def publico_alertas(token: str, patente: str = "", patente2: str = "", patente3:
 def _crono_tte(t):
     """Las cargas del transporte con el celular del chofer (de su lista de choferes) para mandarle la carga por WhatsApp."""
     cel, nom = choferes.celulares(t["id"]), choferes.nombres(t["id"])
-    return [{**f, "celular": cel.get(f.get("dni") or "", ""), "chofer": f.get("chofer") or nom.get(f.get("dni") or "", "")}
+    return [{**f, "celular": cel.get(f.get("dni") or "", ""), "chofer": f.get("chofer") or nom.get(f.get("dni") or "", ""),
+             "link_chofer": f"{PREFIJO}/publico/carga/{f.get('token_chofer') or crono.token_chofer(f['id'])}"}
             for f in crono.del_transporte(t["id"])]
+
+
+# Link único de UNA carga para el chofer (el transporte se lo manda por WhatsApp). Solo lectura, sin nada más.
+@app.get(PREFIJO + "/publico/carga/{token}", response_class=HTMLResponse)
+def publico_carga(req: Request, token: str):
+    f = crono.por_token_chofer(token)
+    if not f:
+        return HTMLResponse("<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+                            "<body style='font-family:sans-serif;padding:2rem'><h2>Link inválido</h2><p>Pedile el link nuevo a tu transporte.</p>", 404)
+    return plantillas.TemplateResponse(req, "carga_chofer.html", {"f": f, "refri": crono.es_refri(f)})
 
 
 @app.get(PREFIJO + "/publico/t/{token}/crono")

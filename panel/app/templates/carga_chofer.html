@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Carga {{ f.carga }}</title>
+<style>
+  :root { --bg: #f2f4f1; --card: #fff; --fg: #1d2420; --muted: #66706a; --line: #dfe4df; --accent: #1f6f4a; --refri: #1f5fa8; --warn: #a15c00; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #111513; --card: #1a201d; --fg: #e6ece8; --muted: #9aa69f; --line: #2b332f; --accent: #4cc38a; --refri: #7fb6ff; --warn: #ffb257; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 34rem; margin: 0 auto; padding: 16px; display: grid; gap: 12px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+  h1 { margin: 0; font-size: 1.5rem; } h2 { margin: 0 0 8px; font-size: .8rem; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .sub { color: var(--muted); margin: 2px 0 0; }
+  .grande { font-size: 1.25rem; font-weight: 800; }
+  .fila { display: grid; grid-template-columns: 8.5rem 1fr; gap: 4px 10px; padding: 6px 0; border-top: 1px solid var(--line); }
+  .fila:first-of-type { border-top: 0; } .fila span { color: var(--muted); } .fila b { font-weight: 700; word-break: break-word; }
+  .chip { display: inline-block; padding: 2px 10px; border-radius: 999px; font-weight: 700; font-size: .9rem; }
+  .refri { background: color-mix(in srgb, var(--refri) 15%, transparent); color: var(--refri); }
+  .cross { background: color-mix(in srgb, var(--warn) 16%, transparent); color: var(--warn); }
+  ol.ruta { margin: 4px 0 0; padding-left: 1.3rem; } ol.ruta li { margin: 4px 0; }
+  .entregas { white-space: pre-wrap; }
+  footer { color: var(--muted); font-size: .8rem; text-align: center; }
+</style>
+</head>
+<body>
+<main>
+  <section class="card">
+    <h1>Carga {{ f.carga }}</h1>
+    <p class="sub">{{ f.transporte or '' }}</p>
+    <p class="grande" style="margin:10px 0 0">🕒 {{ f.fecha_p or '' }} {{ f.hora_p or '' }} · {{ f.base }}</p>
+    <p style="margin:8px 0 0">
+      {% if refri %}<span class="chip refri">❄ Refrigerada · {{ f.temp }}</span>{% elif f.temp %}<span class="chip">{{ f.temp }}</span>{% endif %}
+      {% if f.cross %}<span class="chip cross">🔀 Cross docking</span>{% endif %}
+    </p>
+  </section>
+
+  {% if f.cross %}
+  <section class="card">
+    <h2>🔀 Carga en varias bases (en este orden)</h2>
+    <ol class="ruta">{% for x in f.cross %}<li><b>{{ x.base }}</b> — {{ x.fecha_p or '' }} {{ x.hora_p or '' }}{% if x.id == f.id %} <span class="sub">(este link)</span>{% endif %}{% if x.custodia_nota %}<br>🛡 {{ x.custodia_nota }}{% endif %}</li>{% endfor %}</ol>
+  </section>
+  {% endif %}
+
+  {% if f.cliente %}
+  <section class="card"><h2>Entregas</h2><div class="entregas">{{ f.cliente | replace(' - ', '\n') }}</div></section>
+  {% endif %}
+
+  <section class="card">
+    <h2>Datos de la carga</h2>
+    {% if f.pl %}<div class="fila"><span>Pallets</span><b>{{ f.pl }}</b></div>{% endif %}
+    {% if f.kg %}<div class="fila"><span>Kilos</span><b>{{ f.kg }}</b></div>{% endif %}
+    {% if f.m3 %}<div class="fila"><span>M3</span><b>{{ f.m3 }}</b></div>{% endif %}
+    {% if f.fecha_t or f.hora_t %}<div class="fila"><span>Turno</span><b>{{ f.fecha_t or '' }} {{ f.hora_t or '' }}</b></div>{% endif %}
+    {% if f.pk %}<div class="fila"><span>Kilómetros</span><b>{{ f.pk }}</b></div>{% endif %}
+    {% if f.observacion %}<div class="fila"><span>Observación</span><b>{{ f.observacion }}</b></div>{% endif %}
+    {% if (f.custodia and f.custodia|trim not in ('-', '--')) or f.custodia_nota %}
+    <div class="fila"><span>🛡 Custodia</span><b>{{ f.custodia if f.custodia and f.custodia|trim not in ('-', '--') else '' }}{% if f.custodia_nota %} {{ f.custodia_nota }}{% endif %}</b></div>{% endif %}
+  </section>
+
+  {% if f.tractor or f.chofer or f.dni %}
+  <section class="card">
+    <h2>Unidad y chofer</h2>
+    {% if f.tractor %}<div class="fila"><span>Unidad</span><b>{{ f.tractor }}{% if f.semi %} + {{ f.semi }}{% endif %}</b></div>{% endif %}
+    {% if f.chofer or f.dni %}<div class="fila"><span>Chofer</span><b>{{ f.chofer or '' }}{% if f.chofer and f.dni %} · {% endif %}{% if f.dni %}DNI {{ f.dni }}{% endif %}</b></div>{% endif %}
+  </section>
+  {% endif %}
+
+  <footer>Link de esta carga, para el chofer. Si cambia algo se actualiza al volver a abrirlo.</footer>
+</main>
+</body>
+</html>

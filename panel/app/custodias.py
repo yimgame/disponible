@@ -23,6 +23,10 @@ CREATE INDEX IF NOT EXISTS custodias_empresa ON custodias(empresa_id, fecha_p_is
 def iniciar():
     with closing(db.con()) as c, c:
         c.executescript(ESQUEMA)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(custodias)")}
+        for col in ("fecha", "hora"):                  # cuándo se pidió la custodia (2026-12-08)
+            if col not in cols:
+                c.execute(f"ALTER TABLE custodias ADD COLUMN {col} TEXT")
 
 
 def sin_custodia(fila):
@@ -32,11 +36,21 @@ def sin_custodia(fila):
 MONITOREO = {"id": 0, "nombre": "📡 Monitoreo satelital (sin móvil)"}   # el analista decide no mandar custodia
 
 
-def asignar(ids, empresa_id, motivo, usuario, rol="analista"):
+def nota(empresa, fecha, hora):
+    """Lo que se ve en el crono: «GSM 09/12/26 07:00 hs»."""
+    f = f"{fecha[8:10]}/{fecha[5:7]}/{fecha[2:4]}" if fecha and len(fecha) == 10 else ""
+    return " ".join(x for x in (empresa, f, f"{hora} hs" if hora else "") if x)
+
+
+def asignar(ids, empresa_id, motivo, usuario, rol="analista", fecha=None, hora=None):
     """Registra las cargas con esa empresa de custodia (si ya tenían otra, la cambia). Devuelve cuántas.
     empresa_id "monitoreo": no va móvil, se controla por satélite (transferencias entre bases cercanas); pide motivo."""
+    fecha = fecha if fecha and len(str(fecha)) == 10 else None
+    hora = str(hora)[:5] if hora and ":" in str(hora) else None
     if str(empresa_id) == "monitoreo":
         e = MONITOREO
+    elif str(empresa_id).startswith("cross:"):          # carga cross docking: la custodia la pide la otra base
+        e = {"id": -1, "nombre": f"🔀 Cross: pide {str(empresa_id)[6:].strip()[:60]}"}
     else:
         e = logica.transporte(int(empresa_id)) if str(empresa_id or "").isdigit() else None
         if not e or (e.get("tipo") or "transporte") != "custodia":
@@ -48,23 +62,26 @@ def asignar(ids, empresa_id, motivo, usuario, rol="analista"):
     motivo = (motivo or "").strip()[:300]
     if e is MONITOREO and len(motivo) < 3:
         raise logica.Error("Poné el motivo del monitoreo sin móvil (ej. transferencia Panamericana → Loginter).")
-    if faltan and len(motivo) < 3:
+    if faltan and len(motivo) < 3 and e["id"] >= 0:        # «cross: pide otra base» no necesita motivo
         raise logica.Error(f"Estas cargas no traen custodia en el crono: {', '.join(faltan[:10])}. Poné el motivo.")
     ahora = db.ahora_iso()
     iniciar()
     with closing(db.con()) as c, c:
         for f in filas:
-            c.execute("""INSERT INTO custodias (crono_id, base, carga, fecha_p_iso, empresa_id, empresa, motivo, foto, creado, usuario)
-                         VALUES (?,?,?,?,?,?,?,?,?,?)
+            c.execute("""INSERT INTO custodias (crono_id, base, carga, fecha_p_iso, empresa_id, empresa, motivo, foto, creado, usuario, fecha, hora)
+                         VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
                          ON CONFLICT(crono_id) DO UPDATE SET empresa_id=excluded.empresa_id, empresa=excluded.empresa,
                          motivo=COALESCE(NULLIF(excluded.motivo, ''), custodias.motivo), foto=excluded.foto,
-                         creado=excluded.creado, usuario=excluded.usuario""",
+                         creado=excluded.creado, usuario=excluded.usuario, fecha=excluded.fecha, hora=excluded.hora""",
                       (f["id"], f["base"], f["carga"], f.get("fecha_p_iso"), e["id"], e["nombre"],
-                       motivo if (sin_custodia(f) or e is MONITOREO) else "", json.dumps(f, ensure_ascii=False, default=str), ahora, usuario))
-            c.execute("UPDATE crono SET custodia_nota=?, actualizado=?, actualizado_por=? WHERE id=?", (e["nombre"], ahora, usuario, f["id"]))
+                       motivo if (sin_custodia(f) or e is MONITOREO) else "", json.dumps(f, ensure_ascii=False, default=str), ahora, usuario,
+                       fecha, hora))
+            c.execute("UPDATE crono SET custodia_nota=?, actualizado=?, actualizado_por=? WHERE id=?",
+                      (nota(e["nombre"], fecha, hora), ahora, usuario, f["id"]))
     registro.anotar("asigno_custodia", usuario, rol, (e["id"] or None, e["nombre"]), carga=", ".join(f["carga"] for f in filas)[:300],
                     base=", ".join(sorted({f["base"] for f in filas})), cargas=len(filas),
-                    motivo=motivo or None, sin_custodia_en_crono=", ".join(faltan) or None)
+                    motivo=motivo or None, sin_custodia_en_crono=", ".join(faltan) or None,
+                    custodia=nota("", fecha, hora) or None)
     return len(filas)
 
 
@@ -93,7 +110,7 @@ def listar(desde=None, hasta=None, empresa_id=None, base="", texto=""):
     if hasta:
         q += " AND COALESCE(fecha_p_iso, substr(creado, 1, 10)) <= ?"; a.append(hasta)
     if empresa_id is not None and empresa_id != "":
-        q += " AND empresa_id=?"; a.append(0 if str(empresa_id) == "monitoreo" else int(empresa_id))
+        q += " AND empresa_id=?"; a.append(0 if str(empresa_id) == "monitoreo" else -1 if str(empresa_id) == "cross" else int(empresa_id))
     if base:
         q += " AND base=? COLLATE NOCASE"; a.append(base)
     with closing(db.con()) as c:
@@ -103,6 +120,7 @@ def listar(desde=None, hasta=None, empresa_id=None, base="", texto=""):
         f = _fila_viva(r)
         x = {**{k: f.get(k) for k, _, _ in crono.COLUMNAS}, "base": r["base"], "carga": r["carga"],
              "id": r["id"], "empresa_id": r["empresa_id"], "empresa": r["empresa"], "motivo": r["motivo"] or "",
+             "custodia_fecha": (f"{r['fecha'][8:10]}/{r['fecha'][5:7]}/{r['fecha'][:4]}" if r.get("fecha") else ""), "custodia_hora": r.get("hora") or "",
              "registrada": r["creado"], "registro_por": r["usuario"], "enviado_en": r["enviado_en"], "enviado_a": r["enviado_a"]}
         if texto and texto.strip().lower() not in json.dumps(x, ensure_ascii=False).lower():
             continue

@@ -80,6 +80,10 @@ CREATE TABLE IF NOT EXISTS transporte_alias (
 def iniciar():
     with closing(db.con()) as c, c:
         c.executescript(ESQUEMA)
+        for tabla in ("crono", "crono_historico"):     # link único de la carga para el chofer (2026-12-08)
+            if "token_chofer" not in {r["name"] for r in c.execute(f"PRAGMA table_info({tabla})")}:
+                c.execute(f"ALTER TABLE {tabla} ADD COLUMN token_chofer TEXT")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS crono_token_chofer ON crono(token_chofer)")
 
 
 # ------------------------------------------------------------------ pegar / importar
@@ -286,6 +290,7 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
     if texto:
         t = norm(texto)
         filas = [f for f in filas if t in norm(" ".join(str(f.get(k) or "") for k in CAMPOS))]
+    marcar_cross(filas)
     return {"desde": d0, "hasta": d1, "filas": filas, "fuera": fuera,
             "resumen": {"cargas": len(filas), "facturadas": sum(f["facturada"] for f in filas),
                         "asignadas": sum(1 for f in filas if not f["facturada"] and not _vacio(f["tractor"])),
@@ -300,6 +305,90 @@ def del_transporte(transporte_id, dias_atras=3, dias_adelante=10):
     hoy = date.fromisoformat(db.hoy())
     return listar(None, (hoy - timedelta(days=dias_atras)).isoformat(), (hoy + timedelta(days=dias_adelante)).isoformat(),
                   transporte_id=transporte_id, sin_fecha=False)["filas"]
+
+
+# ------------------------------------------------------------------ cross docking (2026-12-08)
+# La misma carga (mismo nº) en el crono de dos o más bases = cross docking: carga primero en una (ej. Panamericana)
+# y después en otra (Loginter). El transporte y la unidad son los mismos: lo que se asigna en una se copia a las
+# demás (la unidad se descuenta del disponible una sola vez, en la fila donde se asignó).
+def hermanas(f, c=None):
+    """Las otras filas de la misma carga en otras bases (no facturadas primero), por orden de carga."""
+    def q(con):
+        return [dict(r) for r in con.execute(
+            """SELECT * FROM crono WHERE carga=? AND id<>? ORDER BY fecha_p_iso IS NULL, fecha_p_iso, hora_p""", (f["carga"], f["id"]))]
+    if c is not None:
+        return q(c)
+    with closing(db.con()) as con:
+        return q(con)
+
+
+def marcar_cross(filas):
+    """Agrega a cada fila: cross = [{base, fecha_p, hora_p, id}] de toda la carga (en orden), cross_uso_id = la fila
+    del grupo que tiene la unidad descontada del disponible (para editarla desde cualquiera de las dos)."""
+    cargas = sorted({f["carga"] for f in filas})
+    if not cargas:
+        return filas
+    grupos = {}
+    with closing(db.con()) as c:
+        for i in range(0, len(cargas), 500):
+            lote = cargas[i:i + 500]
+            for r in c.execute(f"""SELECT id, carga, base, fecha_p, hora_p, fecha_p_iso, uso_id, custodia_nota FROM crono
+                                   WHERE carga IN ({','.join('?' * len(lote))})""", lote):
+                grupos.setdefault(r["carga"], []).append(dict(r))
+    for f in filas:
+        g = grupos.get(f["carga"], [])
+        if len(g) > 1:
+            g = sorted(g, key=lambda x: (x["fecha_p_iso"] or "9999", x["hora_p"] or "", x["base"]))
+            f["cross"] = [{"id": x["id"], "base": x["base"], "fecha_p": x["fecha_p"], "hora_p": x["hora_p"],
+                           "custodia_nota": x["custodia_nota"] or ""} for x in g]
+            f["cross_uso_id"] = next((x["id"] for x in g if x["uso_id"]), None)
+        else:
+            f["cross"], f["cross_uso_id"] = [], None
+    return filas
+
+
+def _copiar_a_hermanas(f, cambios, usuario, solo_si=None):
+    """Copia los cambios (transporte / unidad) a las demás bases de la misma carga, salvo facturadas o con su propia unidad."""
+    hechas = []
+    with closing(db.con()) as c, c:
+        for h in hermanas(f, c):
+            if h["facturada"] or h["uso_id"] or (solo_si and not solo_si(h)):
+                continue
+            c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)}, actualizado=?, actualizado_por=? WHERE id=?",
+                      [*cambios.values(), db.ahora_iso(), usuario, h["id"]])
+            hechas.append(h["base"])
+    return hechas
+
+
+# ------------------------------------------------------------------ link único de la carga para el chofer
+def token_chofer(cid):
+    """Link de solo lectura de UNA carga (lo manda el transporte a su chofer por WhatsApp). Se crea la primera vez."""
+    import secrets
+    with closing(db.con()) as c, c:
+        r = c.execute("SELECT token_chofer FROM crono WHERE id=?", (cid,)).fetchone()
+        if not r:
+            raise logica.Error("No existe esa carga.")
+        if r["token_chofer"]:
+            return r["token_chofer"]
+        t = secrets.token_urlsafe(16)
+        c.execute("UPDATE crono SET token_chofer=? WHERE id=?", (t, cid))
+        return t
+
+
+def por_token_chofer(token):
+    """La carga del link del chofer (del crono o, si ya se despachó, del histórico) + su recorrido si es cross."""
+    if not token or len(token) < 16:
+        return None
+    with closing(db.con()) as c:
+        r = c.execute("SELECT * FROM crono WHERE token_chofer=?", (token,)).fetchone()
+        if not r:
+            r = c.execute("SELECT * FROM crono_historico WHERE token_chofer=? ORDER BY id DESC LIMIT 1", (token,)).fetchone()
+    if not r:
+        return None
+    f = dict(r)
+    f.setdefault("id", f.get("orig_id"))
+    marcar_cross([f]) if "orig_id" not in f else f.update(cross=[], cross_uso_id=None)
+    return f
 
 
 def obtener(cid):
@@ -445,6 +534,9 @@ def asignar(cid, patente, usuario, fecha=None, rol="analista", transporte_id=Non
                "asignado_en": db.ahora_iso(), "actualizado": db.ahora_iso(), "actualizado_por": usuario}
     with closing(db.con()) as c, c:
         c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), cid])
+    # cross docking: la misma unidad va a las otras bases de la carga (sin descontar otra vez del disponible)
+    _copiar_a_hermanas(f, {k: cambios[k] for k in ("transporte_id", "transporte", "chofer", "dni", "tractor", "semi", "pl_unidad",
+                                                   "asignado_por", "asignado_en")}, usuario)
     return obtener(cid)
 
 
@@ -464,6 +556,10 @@ def quitar(cid, usuario, rol="analista", transporte_id=None, motivo=None):
                                           "actualizado": db.ahora_iso(), "actualizado_por": usuario}
     with closing(db.con()) as c, c:
         c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in vacio)} WHERE id=?", [*vacio.values(), cid])
+    # cross docking: sale también de las otras bases (las que tenían esta misma unidad copiada)
+    if f.get("tractor"):
+        _copiar_a_hermanas(f, {k: None for k in UNIDAD} | {"asignado_por": None, "asignado_en": None}, usuario,
+                           solo_si=lambda h: (h.get("tractor") or "") == f["tractor"])
     return obtener(cid)
 
 
@@ -556,9 +652,13 @@ def asignar_transporte(cid, transporte_id, usuario):
         cambios.update({k: None for k in UNIDAD})
     with closing(db.con()) as c, c:
         c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), cid])
+    # cross docking: la carga es del mismo transporte en todas sus bases
+    cross = _copiar_a_hermanas(f, {k: v for k, v in cambios.items() if k not in ("actualizado", "actualizado_por")}, usuario,
+                               solo_si=lambda h: not h.get("transporte_id") or h.get("transporte_id") == f.get("transporte_id"))
     registro.anotar("asigno_carga_transporte" if t else "quito_carga_transporte", usuario, "analista",
                     t or (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
-                    anterior=f["transporte"] if t and f["transporte"] and f["transporte_id"] != t["id"] else None)
+                    anterior=f["transporte"] if t and f["transporte"] and f["transporte_id"] != t["id"] else None,
+                    cross=", ".join(cross) or None)
     return obtener(cid)
 
 
@@ -642,7 +742,7 @@ def borrar(ids, usuario):
 CAMPOS_FILA = ("base", "carga", "zona", "cliente", "cl", "pl", "bl", "kg", "m3", "temp", "fecha_t", "hora_t", "cod",
                "observacion", "fecha_p", "hora_p", "pk", "custodia", "transporte_id", "transporte", "chofer", "dni", "tractor",
                "semi", "pl_unidad", "custodia_nota", "fecha_p_iso", "facturada", "uso_id", "asignado_por", "asignado_en",
-               "creado", "creado_por", "actualizado", "actualizado_por")
+               "creado", "creado_por", "actualizado", "actualizado_por", "token_chofer")
 
 
 def enviar_historico(ids, usuario):

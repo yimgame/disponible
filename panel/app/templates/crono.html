@@ -121,7 +121,13 @@
     <h2 style="margin-top:0">🛡 Custodia de <span id="cu-n"></span> carga(s)</h2>
     <label>Empresa de custodia <select id="cu-empresa" style="width:100%"><option value="">— elegí —</option>
       {% for e in custodias %}<option value="{{ e.id }}">{{ e.nombre }}</option>{% endfor %}
-      <option value="monitoreo">📡 Monitoreo satelital (sin móvil) — transferencias entre bases cercanas</option></select></label>
+      <option value="monitoreo">📡 Monitoreo satelital (sin móvil) — transferencias entre bases cercanas</option>
+      <optgroup label="Cross docking: la custodia la pide la otra base">{% for b in bases %}<option value="cross:{{ b.nombre }}">🔀 Cross: pide {{ b.nombre }}</option>{% endfor %}</optgroup></select></label>
+    <div class="fila-form" style="gap:.6rem;margin-top:.4rem">
+      <label>Fecha de la custodia <input type="date" id="cu-fecha"></label>
+      <label>Hora <input type="time" id="cu-hora" step="300"></label>
+      <span class="suave" style="align-self:end">Sale en el crono y en el link del transporte (ej. «GSM 09/12/26 07:00 hs»).</span>
+    </div>
     {% if not custodias %}<p class="suave">No hay empresas de custodia: dalas de alta en <a href="{{ P }}/transportes">Transportes</a> con tipo «Custodia».</p>{% endif %}
     <div id="cu-lista" class="suave" style="margin:.5rem 0;max-height:30vh;overflow:auto"></div>
     <label id="cu-mot-l" hidden>Motivo <span class="suave">(algunas cargas no traen custodia en el crono)</span>
@@ -240,6 +246,8 @@ function pintar() {
           : f.transporte_id && vacia(f.tractor) && !f.facturada ? ' <span class="chip warn" title="El transporte todavía no eligió la unidad">falta unidad</span>' : "";
         return `<td class="tte">${esc(v)}${chip}</td>`;
       }
+      if (c.campo === "carga" && f.cross && f.cross.length)   // cross docking: la misma carga en varias bases
+        return `<td class="nw">${esc(v)} <span class="chip warn" title="Cross docking — carga en: ${esc(f.cross.map((x) => `${x.base} ${x.fecha_p || ""} ${x.hora_p || ""}`).join(" → "))}">🔀 CROSS ${f.cross.findIndex((x) => x.id === f.id) + 1}/${f.cross.length}</span></td>`;
       return `<td class="${c.campo === "cliente" ? "cli" : ""}" title="${esc(v)}">${esc(v)}</td>`;
     }).join("");
     return `<tr class="${f.facturada ? "facturada" : ""} ${vacia(f.transporte) && !f.facturada ? "sin-asignar" : ""}" data-id="${f.id}">
@@ -319,13 +327,14 @@ $("b-custodia").onclick = () => {
   $("cu-n").textContent = filas.length;
   $("cu-lista").innerHTML = filas.map((f) => `${esc(f.carga)} · ${esc(f.base)} · custodia: ${sinCustodia(f) ? '<b style="color:var(--warn)">sin dato</b>' : esc(f.custodia)}${f.custodia_nota ? " · ya registrada con " + esc(f.custodia_nota) : ""}`).join("<br>");
   CU_FALTAN = faltan.length; $("cu-empresa").value = ""; $("cu-motivo").value = ""; motivoCustodia();
+  $("cu-fecha").value = filas[0].fecha_p_iso || ""; $("cu-hora").value = "";
   $("d-custodia").showModal();
 };
 let CU_FALTAN = 0;
 // el motivo se pide si alguna carga no trae custodia, o siempre que sea monitoreo satelital (no sale móvil)
 function motivoCustodia() {
-  const mon = $("cu-empresa").value === "monitoreo";
-  $("cu-mot-l").hidden = !(CU_FALTAN || mon);
+  const mon = $("cu-empresa").value === "monitoreo", cross = $("cu-empresa").value.startsWith("cross:");
+  $("cu-mot-l").hidden = !((CU_FALTAN && !cross) || mon);
   $("cu-motivo").placeholder = mon ? "ej. transferencia Panamericana → Loginter (origen y destino cercanos)" : "ej. pedido del cliente, mercadería de alto valor…";
   if (mon && !$("cu-motivo").value) {
     const bases = [...new Set(FILAS.filter((f) => SEL.has(f.id)).map((f) => f.base))];
@@ -338,7 +347,7 @@ $("cu-ok").onclick = async (ev) => {
   const empresa_id = $("cu-empresa").value; if (!empresa_id) return alert("Elegí la empresa de custodia.");
   if (!$("cu-mot-l").hidden && $("cu-motivo").value.trim().length < 3) return alert("Poné el motivo: hay cargas que no traen custodia en el crono.");
   try {
-    const r = await api("/api/crono-lote/custodia", { ids: [...SEL], empresa_id, motivo: $("cu-motivo").value });
+    const r = await api("/api/crono-lote/custodia", { ids: [...SEL], empresa_id, motivo: $("cu-motivo").value, fecha: $("cu-fecha").value, hora: $("cu-hora").value });
     $("d-custodia").close(); await ver(); estado(`🛡 ${r.n} carga(s) registradas con custodia (ver 🛡 Custodias)`);
   } catch (e) { alert(e.message); }
 };

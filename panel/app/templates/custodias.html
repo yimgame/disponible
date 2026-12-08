@@ -13,7 +13,7 @@
       <label for="desde">Fecha de carga desde <input type="date" id="desde"></label>
       <label for="hasta">hasta <input type="date" id="hasta"></label>
       <div class="rap"><button type="button" data-r="0">Hoy</button><button type="button" data-r="1">Ayer</button><button type="button" data-r="7">7 días</button><button type="button" data-r="30">30 días</button></div>
-      <label for="f-emp">Empresa <select id="f-emp"><option value="">Todas</option>{% for e in empresas %}<option value="{{ e.id }}">{{ e.nombre }}</option>{% endfor %}<option value="monitoreo">📡 Monitoreo satelital (sin móvil)</option></select></label>
+      <label for="f-emp">Empresa <select id="f-emp"><option value="">Todas</option>{% for e in empresas %}<option value="{{ e.id }}">{{ e.nombre }}</option>{% endfor %}<option value="monitoreo">📡 Monitoreo satelital (sin móvil)</option><option value="cross">🔀 Cross: la pide otra base</option></select></label>
       <label for="f-base">Base <select id="f-base"><option value="">Todas</option>{% for b in bases %}<option>{{ b.nombre }}</option>{% endfor %}</select></label>
       <label for="f-txt">Buscar <input id="f-txt" type="search" placeholder="carga, cliente, patente…" size="16"></label>
       <button type="button" class="pri" id="b-ver">Ver</button>
@@ -27,7 +27,7 @@
       <button type="button" id="b-excel">⬇ Excel</button>
     </div>
     <div class="tabla crono-tabla"><table id="t-c">
-      <thead><tr><th><input type="checkbox" id="sel-todo"></th><th>EMPRESA</th><th>BASE</th>{% for c in columnas %}<th>{{ c.titulo }}</th>{% endfor %}<th>Motivo</th><th>Registrada</th><th>Enviada</th></tr></thead>
+      <thead><tr><th><input type="checkbox" id="sel-todo"></th><th>EMPRESA</th><th>FECHA CUSTODIA</th><th>HORA</th><th>BASE</th>{% for c in columnas %}<th>{{ c.titulo }}</th>{% endfor %}<th>Motivo</th><th>Registrada</th><th>Enviada</th></tr></thead>
       <tbody><tr><td colspan="45" class="vacio">Cargando…</td></tr></tbody>
     </table></div>
   </section>
@@ -43,7 +43,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
 let FILAS = [], VISTA = [], SEL = new Set();
-const FT = FiltroTabla(document.querySelector("#t-c thead tr"), [null, { campo: "empresa", titulo: "EMPRESA" }, { campo: "base", titulo: "BASE" }, ...COLUMNAS,
+const FT = FiltroTabla(document.querySelector("#t-c thead tr"), [null, { campo: "empresa", titulo: "EMPRESA" }, { campo: "custodia_fecha", titulo: "FECHA CUSTODIA" }, { campo: "custodia_hora", titulo: "HORA" }, { campo: "base", titulo: "BASE" }, ...COLUMNAS,
   { campo: "motivo", titulo: "Motivo" }, { campo: "registro_por", titulo: "Registrada por" }, { campo: "enviado_a", titulo: "Enviada a" }], () => pintar());
 $("desde").value = restar(HOY, 6); $("hasta").value = restar(HOY, -3);
 document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => { const d = Number(b.dataset.r); $("hasta").value = d === 1 ? restar(HOY, 1) : HOY; $("desde").value = d <= 1 ? $("hasta").value : restar(HOY, d - 1); ver(); });
@@ -60,7 +60,7 @@ async function ver() {
 function pintar() {
   VISTA = FT.aplicar(FILAS);
   $("ft-info").innerHTML = FT.activos() ? `· mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : "";
-  $("t-c").tBodies[0].innerHTML = VISTA.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td class="emp">${esc(f.empresa)}</td><td>${esc(f.base)}</td>` +
+  $("t-c").tBodies[0].innerHTML = VISTA.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td class="emp">${esc(f.empresa)}</td><td>${esc(f.custodia_fecha)}</td><td>${esc(f.custodia_hora)}</td><td>${esc(f.base)}</td>` +
     COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
     `<td class="mot">${esc(f.motivo)}</td><td class="suave">${esc((f.registrada || "").slice(5, 16).replace("T", " "))} ${esc(f.registro_por || "")}</td>` +
     `<td class="suave">${f.enviado_en ? "✉ " + esc(f.enviado_en.slice(5, 16).replace("T", " ")) : ""}</td></tr>`).join("")
@@ -70,7 +70,7 @@ function pintar() {
 $("t-c").onchange = (e) => { const id = Number(e.target.dataset.sel); if (!id) return; e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; };
 $("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(VISTA.map((f) => f.id)) : new Set(); pintar(); };
 const elegidas = () => (SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : []);
-const COLS = () => [{ campo: "base", titulo: "BASE" }, ...COLUMNAS];
+const COLS = () => [{ campo: "base", titulo: "BASE" }, ...COLUMNAS, { campo: "empresa", titulo: "EMPRESA CUSTODIA" }, { campo: "custodia_fecha", titulo: "FECHA CUSTODIA" }, { campo: "custodia_hora", titulo: "HORA CUSTODIA" }];
 function libro(filas) {
   const cols = COLS();
   const ws = XLSX.utils.aoa_to_sheet([cols.map((c) => c.titulo), ...filas.map((f) => cols.map((c) => f[c.campo] ?? ""))]);
@@ -81,7 +81,7 @@ function unaEmpresa(filas) {
   const ids = [...new Set(filas.map((f) => f.empresa_id))];
   if (!filas.length) { alert("Marcá las cargas (de una misma empresa)."); return null; }
   if (ids.length > 1) { alert("Marcá cargas de una sola empresa (filtrá por empresa)."); return null; }
-  if (ids[0] === 0) { alert("Las de monitoreo satelital no van a ninguna empresa (no sale móvil)."); return null; }
+  if (ids[0] <= 0) { alert("Las de monitoreo satelital o «cross: pide otra base» no van a ninguna empresa desde acá."); return null; }
   return ids[0];
 }
 $("b-excel").onclick = () => { const f = elegidas().length ? elegidas() : VISTA; XLSX.writeFile(libro(f), `custodias-${$("desde").value}-a-${$("hasta").value}.xlsx`); };
