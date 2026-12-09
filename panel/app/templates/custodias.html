@@ -25,6 +25,7 @@
       {% if 'gestion' in u.puede %}<button type="button" class="pri" id="b-mail">✉ Mail a la empresa</button>
       <button type="button" id="b-wa">💬 WhatsApp</button>{% endif %}
       <button type="button" id="b-excel">⬇ Excel</button>
+      <button type="button" id="b-pdf" title="La PLANILLA DE SOLICITUD Y CONTROL DE CUSTODIAS de cada carga (la de la macro del Excel), una página por carga">📄 Planillas PDF</button>
     </div>
     <div class="tabla crono-tabla"><table id="t-c">
       <thead><tr><th><input type="checkbox" id="sel-todo"></th><th>EMPRESA</th><th>FECHA CUSTODIA</th><th>HORA</th><th>BASE</th>{% for c in columnas %}<th>{{ c.titulo }}</th>{% endfor %}<th>Motivo</th><th>Registrada</th><th>Enviada</th></tr></thead>
@@ -60,7 +61,7 @@ async function ver() {
 function pintar() {
   VISTA = FT.aplicar(FILAS);
   $("ft-info").innerHTML = FT.activos() ? `· mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : "";
-  $("t-c").tBodies[0].innerHTML = VISTA.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td class="emp">${esc(f.empresa)}</td><td>${esc(f.custodia_fecha)}</td><td>${esc(f.custodia_hora)}</td><td>${esc(f.base)}</td>` +
+  $("t-c").tBodies[0].innerHTML = VISTA.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td class="emp">${esc(f.empresa)} <a href="${P}/api/custodias/planillas.pdf?ids=${f.id}" target="_blank" rel="noopener" title="Planilla de esta carga (PDF)">📄</a></td><td>${esc(f.custodia_fecha)}</td><td>${esc(f.custodia_hora)}</td><td>${esc(f.base)}</td>` +
     COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
     `<td class="mot">${esc(f.motivo)}</td><td class="suave">${esc((f.registrada || "").slice(5, 16).replace("T", " "))} ${esc(f.registro_por || "")}</td>` +
     `<td class="suave">${f.enviado_en ? "✉ " + esc(f.enviado_en.slice(5, 16).replace("T", " ")) : ""}</td></tr>`).join("")
@@ -95,10 +96,15 @@ function unaEmpresa(filas) {
   if (ids[0] <= 0) { alert("Las de monitoreo satelital o «cross: pide otra base» no van a ninguna empresa desde acá."); return null; }
   return ids[0];
 }
+$("b-pdf").onclick = () => {
+  const f = elegidas().length ? elegidas() : VISTA;
+  if (!f.length) return alert("No hay cargas en la lista.");
+  window.open(`${P}/api/custodias/planillas.pdf?ids=${f.map((x) => x.id).join(",")}`, "_blank", "noopener");
+};
 $("b-excel").onclick = () => { const f = elegidas().length ? elegidas() : VISTA; XLSX.writeFile(libro(f), `custodias-${$("desde").value}-a-${$("hasta").value}.xlsx`); };
 if ($("b-mail")) $("b-mail").onclick = async () => {
   const filas = elegidas(), emp = unaEmpresa(filas); if (emp === null) return;
-  const para = prompt(`Mandar ${filas.length} carga(s) a ${filas[0].empresa} (tabla en el mail + Excel adjunto).\n\nMail:`, MAILS[emp] || "");
+  const para = prompt(`Mandar ${filas.length} carga(s) a ${filas[0].empresa} (tabla en el mail + la planilla PDF de cada carga con su link + Excel).\n\nMail:`, MAILS[emp] || "");
   if (para === null) return;
   const xlsx = XLSX.write(libro(filas), { type: "base64", bookType: "xlsx" });
   est("enviando…");

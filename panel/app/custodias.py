@@ -7,6 +7,7 @@ empresa sus cargas por mail (Excel con las columnas del crono, como a los transp
 """
 import json
 import re
+import secrets
 from contextlib import closing
 
 from . import crono, db, logica, registro
@@ -55,9 +56,10 @@ def iniciar():
     with closing(db.con()) as c, c:
         c.executescript(ESQUEMA)
         cols = {r["name"] for r in c.execute("PRAGMA table_info(custodias)")}
-        for col in ("fecha", "hora"):                  # cuándo se pidió la custodia (2026-12-08)
+        for col in ("fecha", "hora", "token"):         # cuándo se pidió la custodia (2026-12-08); link de la planilla (12-09)
             if col not in cols:
                 c.execute(f"ALTER TABLE custodias ADD COLUMN {col} TEXT")
+        c.execute("CREATE UNIQUE INDEX IF NOT EXISTS custodias_token ON custodias(token)")
 
 
 def sin_custodia(fila):
@@ -156,15 +158,80 @@ def listar(desde=None, hasta=None, empresa_id=None, base="", texto=""):
         regs = [dict(r) for r in c.execute(q + " ORDER BY COALESCE(fecha_p_iso, creado) DESC, base, carga LIMIT 3000", a)]
     salida = []
     for r in regs:
-        f = _fila_viva(r)
-        x = {**{k: f.get(k) for k, _, _ in crono.COLUMNAS}, "base": r["base"], "carga": r["carga"],
-             "id": r["id"], "empresa_id": r["empresa_id"], "empresa": r["empresa"], "motivo": r["motivo"] or "",
-             "custodia_fecha": (f"{r['fecha'][8:10]}/{r['fecha'][5:7]}/{r['fecha'][:4]}" if r.get("fecha") else ""), "custodia_hora": r.get("hora") or "",
-             "registrada": r["creado"], "registro_por": r["usuario"], "enviado_en": r["enviado_en"], "enviado_a": r["enviado_a"]}
+        x = _armar(r)
         if texto and texto.strip().lower() not in json.dumps(x, ensure_ascii=False).lower():
             continue
         salida.append(x)
     return salida
+
+
+def _armar(r):
+    f = _fila_viva(r)
+    return {**{k: f.get(k) for k, _, _ in crono.COLUMNAS}, "base": r["base"], "carga": r["carga"],
+            "id": r["id"], "empresa_id": r["empresa_id"], "empresa": r["empresa"], "motivo": r["motivo"] or "",
+            "custodia_fecha": (f"{r['fecha'][8:10]}/{r['fecha'][5:7]}/{r['fecha'][:4]}" if r.get("fecha") else ""), "custodia_hora": r.get("hora") or "",
+            "registrada": r["creado"], "registro_por": r["usuario"], "enviado_en": r["enviado_en"], "enviado_a": r["enviado_a"],
+            "token": r.get("token")}
+
+
+# ------------------------------------------------------------------ planilla en PDF (reemplaza la macro del Excel, 2026-12-09)
+def por_ids(ids):
+    ids = [int(i) for i in ids][:500]
+    if not ids:
+        return []
+    iniciar()
+    with closing(db.con()) as c:
+        regs = [dict(r) for r in c.execute(f"SELECT * FROM custodias WHERE id IN ({','.join('?' * len(ids))})", ids)]
+    orden = {i: n for n, i in enumerate(ids)}
+    return [_armar(r) for r in sorted(regs, key=lambda r: orden.get(r["id"], 0))]
+
+
+def token(cid):
+    """Link único de la planilla de esa carga (para la empresa de custodia)."""
+    with closing(db.con()) as c, c:
+        t = (c.execute("SELECT token FROM custodias WHERE id=?", (cid,)).fetchone() or {"token": None})["token"]
+        if not t:
+            t = secrets.token_urlsafe(12)
+            c.execute("UPDATE custodias SET token=? WHERE id=?", (t, cid))
+    return t
+
+
+def por_token(tk):
+    iniciar()
+    with closing(db.con()) as c:
+        r = c.execute("SELECT * FROM custodias WHERE token=?", (str(tk or ""),)).fetchone()
+    return _armar(dict(r)) if r else None
+
+
+def destino_final(cliente):
+    """De «1°: 2 - CD_PANAMERICANA - EL TALAR … - 3°: 98913 - LM JAB S.R.L. - SAN ANTONIO OESTE -» → «SAN ANTONIO OESTE»."""
+    partes = [p.strip() for p in str(cliente or "").split(" - ") if p.strip(" -")]
+    return partes[-1].strip(" -") if partes else ""
+
+
+def planilla(x):
+    """Los campos de la PLANILLA DE SOLICITUD Y CONTROL DE CUSTODIAS NACIONALES (mismos que la macro del Excel)."""
+    from . import auth
+    quien = (auth.datos(x.get("registro_por")) or {}) if x.get("registro_por") else {}
+    e = logica.transporte(x["empresa_id"]) if (x.get("empresa_id") or 0) > 0 else None
+    reg = x.get("registrada") or ""
+    proveedor = x.get("empresa") or ""
+    if e and e.get("nro_proveedor"):
+        proveedor += f" ({e['nro_proveedor']})"
+    chofer = " · ".join(v for v in ((x.get("chofer") or "").strip(), f"DNI {x['dni']}" if x.get("dni") else "") if v)
+    return {"solicitante": quien.get("nombre") or x.get("registro_por") or "", "sector": x.get("base") or "",
+            "fecha_solicitud": f"{int(reg[8:10])}/{int(reg[5:7])}/{reg[:4]}" if len(reg) >= 10 else "",
+            "fecha_servicio": x.get("custodia_fecha") or "", "hora_encuentro": x.get("custodia_hora") or "",
+            "transporte": x.get("transporte") or "", "chofer": chofer,
+            "dominio1": x.get("tractor") or "", "dominio2": x.get("semi") or "",
+            "documento": x.get("carga") or "", "mercaderia": "", "facturar": "",
+            "proveedor": proveedor, "pedido": x.get("carga") or "", "moviles": 1,
+            "lugar": x.get("base") or "", "destino": destino_final(x.get("cliente"))}
+
+
+def pdf(filas):
+    from . import pdf_planilla
+    return pdf_planilla.generar([planilla(x) for x in filas])
 
 
 def marcar_enviado(ids, usuario, a_quien):

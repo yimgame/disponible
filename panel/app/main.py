@@ -853,6 +853,27 @@ def api_custodias(req: Request, desde: str = "", hasta: str = "", empresa_id: st
     return {"ok": True, "filas": custodias.listar(_fecha(desde, None), _fecha(hasta, None), empresa_id or None, base, texto)}
 
 
+@app.get(PREFIJO + "/api/custodias/planillas.pdf")
+def api_custodias_planillas(req: Request, ids: str = ""):
+    """Las planillas de custodia (una página por carga) de las seleccionadas, para ver / imprimir."""
+    _requiere(req)
+    filas = custodias.por_ids([x for x in re.split(r"[,\s]+", ids) if x.isdigit()])
+    if not filas:
+        raise HTTPException(404, "Elegí cargas con custodia")
+    nombre = f"planilla-custodia-{filas[0]['carga']}.pdf" if len(filas) == 1 else f"planillas-custodia-{db.hoy()}.pdf"
+    return Response(custodias.pdf(filas), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{nombre}"'})
+
+
+@app.get(PREFIJO + "/publico/custodia/{token}")
+def publico_custodia(token: str):
+    """Link de la planilla de UNA carga para la empresa de custodia (va en el mail). Solo el PDF."""
+    x = custodias.por_token(token.removesuffix(".pdf"))
+    if not x:
+        raise HTTPException(404, "Link inválido")
+    return Response(custodias.pdf([x]), media_type="application/pdf",
+                    headers={"Content-Disposition": f'inline; filename="planilla-custodia-{x["carga"]}.pdf"'})
+
+
 @app.post(PREFIJO + "/api/custodias/mail")
 async def api_custodias_mail(req: Request):
     """Le manda a la empresa de custodia sus cargas seleccionadas: tabla en el mail + el Excel (armado en el navegador)."""
@@ -882,21 +903,29 @@ async def api_custodias_mail(req: Request):
                              "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
         except (ValueError, TypeError):
             return _err("El Excel adjunto no es válido.")
+    # la planilla de cada carga: adjunta en PDF y con su link (mismo formato que la macro del Excel)
+    links = []
+    for f in filas:
+        adjuntos.append((f"planilla-custodia-{f['carga']}.pdf", custodias.pdf([f]), "application/pdf"))
+        links.append((f["carga"], mail.enlace(f"{PREFIJO}/publico/custodia/{custodias.token(f['id'])}.pdf")))
     cols = [("base", "BASE")] + [(c, t) for c, t, _ in crono.COLUMNAS]
     asunto, intro, intro_txt = mail.plantilla("custodia", empresa=e["nombre"], cantidad=len(filas), fecha=db.hoy(),
                                               cargas=", ".join(dict.fromkeys(f["carga"] for f in filas)),
                                               base=", ".join(sorted({f["base"] for f in filas if f.get("base")})),
                                               usuario=u.get("nombre") or u["usuario"])
-    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{mail.tabla_html(cols, filas)}'
+    lista_links = ("<p><b>📄 Planilla de solicitud y control de cada carga</b> (también van adjuntas en PDF):</p><ul>"
+                   + "".join(f'<li><a href="{mail.e(u)}">Carga {mail.e(c)}</a></li>' if u else f"<li>Carga {mail.e(c)} (adjunta)</li>" for c, u in links)
+                   + "</ul>")
+    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{lista_links}{mail.tabla_html(cols, filas)}'
               f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')
-    txt = intro_txt + "\n\n" + "\t".join(t for _, t in cols) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c, _ in cols) for f in filas)
+    txt = intro_txt + "\n\nPlanillas:\n" + "\n".join(f"Carga {c}: {u or '(adjunta)'}" for c, u in links) + "\n\n" + "\t".join(t for _, t in cols) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c, _ in cols) for f in filas)
     err = mail.enviar(para, asunto, cuerpo, txt, adjuntos=adjuntos)
     if err:
         return _err(err)
     custodias.marcar_enviado(ids, u["usuario"], ", ".join(para))
     registro.anotar("mando_mail_custodia", u["usuario"], u["rol"], e, cargas=len(filas), para=", ".join(para),
                     carga=", ".join(f["carga"] for f in filas)[:300])
-    return {"ok": True, "mensaje": f"Mail enviado a {', '.join(para)} con {len(filas)} carga(s)" + (" y el Excel." if adjuntos else ".")}
+    return {"ok": True, "mensaje": f"Mail enviado a {', '.join(para)} con {len(filas)} carga(s), sus planillas en PDF" + (" y el Excel." if b.get("xlsx") else ".")}
 
 
 # ------------------------------------------------------------------ Liberaciones (solicitudes de desbloqueo)
