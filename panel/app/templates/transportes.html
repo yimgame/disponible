@@ -14,7 +14,7 @@
       <tr class="{{ '' if t.activo else 'apagado' }}">
         {% if gestion %}
         <td><input form="t{{ t.id }}" name="nombre" value="{{ t.nombre }}" maxlength="80"></td>
-        <td><input form="t{{ t.id }}" name="nro_proveedor" value="{{ t.nro_proveedor or '' }}" size="8"></td><td class="suave">{{ jrt_maestro.get(t.id, '') }}</td>
+        <td><input form="t{{ t.id }}" name="nro_proveedor" value="{{ t.nro_proveedor or '' }}" size="8" list="maestro-nro" autocomplete="off" inputmode="numeric" data-fila="{{ t.id }}"></td><td class="suave">{{ jrt_maestro.get(t.id, '') }}</td>
         <td><input form="t{{ t.id }}" name="cuit" value="{{ t.cuit or '' }}" size="12" inputmode="numeric" placeholder="30-12345678-9"></td>
         <td><input form="t{{ t.id }}" name="cuota_dia" type="number" min="0" max="500" value="{{ t.cuota_dia }}" style="width:5rem"></td>
         <td><input form="t{{ t.id }}" name="telefono" value="{{ t.telefono or '' }}" size="13"></td>
@@ -122,17 +122,35 @@ function completar(m, desde) {
     if (!el.value || el.value === auto[id]) { el.value = v; auto[id] = v; }
   }
   document.getElementById("n-aviso").textContent = m.ya ? "⚠ Ese proveedor ya está dado de alta." :
-    `✔ Completado con el maestro: prov. ${m.nro_proveedor}${m.cuit ? " · CUIT " + m.cuit : ""}${m.unidades ? " · " + m.unidades + " unidades" : ""}${m.estado ? " · " + m.estado : ""}.`;
+    `✔ Completado con el maestro: prov. ${m.nro_proveedor}${m.cuit ? " · CUIT " + m.cuit : ""}${m.unidades ? " · " + m.unidades + " unidades" : ""}${m.estado ? " · " + m.estado : ""}${m.jrt ? " · JRT " + m.jrt : ""}${m.mail ? " · mail " + m.mail : ""}.`;
 }
 if (nn) {
   nn.addEventListener("input", () => { const m = MAESTRO.find((x) => x.nombre === nn.value.trim()); if (m) completar(m, "n-nombre"); });
   const np = document.getElementById("n-prov");
   np.addEventListener("input", () => { const m = MAESTRO.find((x) => x.nro_proveedor === np.value.replace(/\D/g, "")); if (m) completar(m, "n-prov"); });
 }
+// En las filas de la tabla: pegás / elegís el nº de proveedor y se completa con el maestro lo que esté vacío
+// (CUIT, celular, nombre si no tiene) y se muestran el JRT y el mail del maestro. Después «Guardar».
+document.querySelectorAll("input[data-fila]").forEach((np) => {
+  const fila = np.dataset.fila, campo = (n) => document.querySelector(`[form="t${fila}"][name="${n}"]`);
+  np.addEventListener("input", () => {
+    const m = MAESTRO.find((x) => x.nro_proveedor === np.value.replace(/\D/g, ""));
+    if (!m) { np.title = np.value ? "No está en el maestro de proveedores" : ""; return; }
+    for (const [n, v] of [["cuit", m.cuit], ["telefono", m.telefono], ["nombre", m.nombre]]) {
+      const el = campo(n); if (el && v && !el.value.trim()) { el.value = v; el.classList.add("auto"); }
+    }
+    const mail = campo("mail"); if (mail && m.mail) mail.placeholder = "maestro: " + m.mail;
+    const jrt = np.closest("td").nextElementSibling; if (jrt && m.jrt) jrt.textContent = m.jrt;
+    np.title = `Maestro: ${m.nombre}${m.cuit ? " · CUIT " + m.cuit : ""}${m.jrt ? " · JRT " + m.jrt : ""}${m.ya ? " (ese nº ya lo tiene otro transporte)" : ""}`;
+    np.classList.add("auto");
+    const g = document.querySelector(`button[form="t${fila}"].pri`); if (g) g.classList.add("pendiente");
+  });
+});
 document.body.addEventListener("click", async (e) => {
   const b = e.target.closest("[data-copiar]"); if (!b) return;
   const link = location.origin + b.dataset.copiar;
   try { await navigator.clipboard.writeText(link); b.textContent = "Copiado ✔"; } catch { prompt("Copiá el link:", link); }
 });
 </script>
+<style>input.auto { background: color-mix(in srgb, var(--ok) 14%, var(--card)); } button.pendiente { box-shadow: 0 0 0 2px var(--warn); }</style>
 {% endblock %}

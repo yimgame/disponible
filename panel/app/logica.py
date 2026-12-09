@@ -120,10 +120,11 @@ def transportistas_del_maestro():
         ya = {r[0] for r in c.execute("SELECT nro_proveedor FROM transportes WHERE nro_proveedor IS NOT NULL")}
         salida = [{"nro_proveedor": p["nro"], "nombre": (p["razon_social"] or (unis.get(p["nro"]) or {}).get("nombre") or "").strip(),
                    "cuit": p["cuit"] or "", "telefono": re.sub(r"[^\d+]", "", p["telefono"] or "")[:20], "estado": p["estado"] or "",
-                   "unidades": (unis.get(p["nro"]) or {}).get("unidades", 0), "ya": p["nro"] in ya}
+                   "unidades": (unis.get(p["nro"]) or {}).get("unidades", 0), "ya": p["nro"] in ya,
+                   "mail": p["mail"] or "", "jrt": (p["jrt"] if "jrt" in p.keys() else None) or ""}
                   for p in c.execute("SELECT * FROM proveedores")]
     vistos = {x["nro_proveedor"] for x in salida}
-    salida += [{"nro_proveedor": n, "nombre": u["nombre"] or "", "cuit": "", "telefono": "", "estado": "", "unidades": u["unidades"],
+    salida += [{"nro_proveedor": n, "nombre": u["nombre"] or "", "cuit": "", "telefono": "", "estado": "", "unidades": u["unidades"], "mail": "", "jrt": "",
                 "ya": n in ya} for n, u in unis.items() if n not in vistos and u["nombre"]]
     return sorted([x for x in salida if x["nombre"]], key=lambda x: x["nombre"].upper())
 
