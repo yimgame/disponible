@@ -33,6 +33,10 @@ class Error(Exception):
 def iniciar():
     with closing(db.con()) as c, c:
         c.executescript(ESQUEMA)
+        cols = {r["name"] for r in c.execute("PRAGMA table_info(liberaciones)")}
+        for col in ("base", "jrt", "jrt_por"):                 # 2026-12-09: base de la carga y JRT elegido a mano
+            if col not in cols:
+                c.execute(f"ALTER TABLE liberaciones ADD COLUMN {col} TEXT")
         # las que ya estaban cargadas con bloqueo antes de que existiera esta pantalla
         for m in c.execute("""SELECT * FROM movimientos m WHERE accion='agrega' AND bloqueado=1
                               AND NOT EXISTS (SELECT 1 FROM liberaciones l WHERE l.movimiento_id=m.id)""").fetchall():
@@ -137,20 +141,53 @@ def html_mail(r, intro, intro_html=None):
 </div>"""
 
 
-def destinos(usuario=None, transporte_id=None):
+def base_de(r):
+    """Base de la carga de esa unidad: la que eligió el analista; si no, la de la carga a la que se asignó la unidad
+    (uso del movimiento); si no, la única base donde el transporte tiene cargas en el crono sin facturar."""
+    if r.get("base"):
+        return r["base"]
+    with closing(db.con()) as c:
+        if r.get("movimiento_id"):
+            u = c.execute("SELECT destino FROM usos WHERE movimiento_id=? AND anulado=0 AND destino IS NOT NULL ORDER BY id DESC",
+                          (r["movimiento_id"],)).fetchone()
+            if u and u["destino"]:
+                return u["destino"]
+        if r.get("transporte_id"):
+            bs = [x["base"] for x in c.execute("SELECT DISTINCT base FROM crono WHERE transporte_id=? AND facturada=0", (r["transporte_id"],))]
+            if len(bs) == 1:
+                return bs[0]
+    return None
+
+
+def responsable(r, usuario=None):
+    """El JRT al que le llega la liberación, por prioridad, con el porqué:
+    1) el que eligió a mano un JRT / admin («pasar a otro JRT»), 2) el JRT de la base de la carga,
+    3) el JRT del analista que la pide, 4) el JRT del transporte en el maestro de proveedores. None = a todos."""
+    js = {j["usuario"]: j for j in auth.jrts()}
+    if r.get("jrt") in js:
+        return {**js[r["jrt"]], "por": f"elegido por {r.get('jrt_por') or 'un JRT'}"}
+    b = base_de(r)
+    jb = logica.jrt_de_base(b) if b else None
+    if jb in js:
+        return {**js[jb], "por": f"JRT de la base {b}"}
+    quien = usuario or r.get("solicitada_por")
+    yo = auth.datos(quien) if quien else None
+    if yo and yo.get("rol") == "analista" and yo.get("jrt") in js:
+        return {**js[yo["jrt"]], "por": f"JRT de {yo.get('nombre') or quien}"}
+    jm = auth.jrt_por_nombre(logica.jrt_maestro(r.get("transporte_id"))) if r.get("transporte_id") else None
+    if jm:
+        return {**jm, "por": "JRT del transporte en el maestro"}
+    return None
+
+
+def destinos(usuario=None, transporte_id=None, r=None):
     """(para, cc) de los avisos. Con usuario (un analista que solicita): su JRT, con copia a los analistas de ese JRT
     (él incluido). Sin usuario (detección automática): todos los JRT, con copia a sus analistas. Siempre se suman los
     mails extra de ⚙ → ✉ Mail. Si alguno está de vacaciones (Mi cuenta → quién me cubre), le llega también al que lo cubre."""
-    # A quién: el JRT del transporte según el maestro de proveedores (columna JRT) y el JRT del analista que la pide.
-    # Si no se sabe ninguno (transporte sin JRT en el maestro y sin analista), a todos los JRT.
+    # A quién: UN JRT, el de responsable() (base → analista → maestro, o el elegido a mano); si no se sabe, a todos.
     yo = auth.datos(usuario) if usuario else None
-    quienes = set()
-    j_maestro = auth.jrt_por_nombre(logica.jrt_maestro(transporte_id)) if transporte_id else None
-    if j_maestro:
-        quienes.add(j_maestro["usuario"])
-    if yo and yo.get("rol") == "analista" and yo.get("jrt"):
-        quienes.add(yo["jrt"])
-    jefes = [j for j in auth.jrts() if j["usuario"] in quienes] or auth.jrts()
+    resp = responsable(r or {"transporte_id": transporte_id}, usuario)
+    jefes = [resp] if resp else auth.jrts()
     para = auth.mails_de(jefes) + mail.jrt()
     cc = auth.mails_de([a for j in jefes for a in auth.analistas_de(j["usuario"])])
     if yo:
@@ -162,7 +199,7 @@ def destinos(usuario=None, transporte_id=None):
 
 
 def _avisar_jrt(r, intro, asunto, usuario=None):
-    para, cc = destinos(usuario, r.get("transporte_id"))
+    para, cc = destinos(usuario, r=r)
     if not para or not mail.config()["activo"]:
         return "sin mail configurado" if not mail.config()["activo"] else "sin mail del JRT"
 
@@ -193,11 +230,16 @@ def detectar(mov):
         print(f"[liberaciones] no se pudo anotar el movimiento {mov.get('id')}: {e}", flush=True)
 
 
-def solicitar(lid, usuario, nota="", rol="analista"):
+def solicitar(lid, usuario, nota="", rol="analista", base=None):
     r = obtener(lid)
     if r["estado"] not in ("pendiente", "solicitada"):
         raise Error(f"Esa solicitud ya está {r['estado_txt'].lower()}.")
+    base = (base or "").strip()
+    if base and base.lower() not in {b["nombre"].lower() for b in logica.bases()}:
+        raise Error("Esa base no existe.")
     with closing(db.con()) as c, c:
+        if base:
+            c.execute("UPDATE liberaciones SET base=? WHERE id=?", (base, lid))
         c.execute("UPDATE liberaciones SET estado='solicitada', solicitada_por=?, solicitada_en=?, nota=COALESCE(NULLIF(?, ''), nota) WHERE id=?",
                   (usuario, db.ahora_iso(), (nota or "").strip()[:300], lid))
     r = obtener(lid)
@@ -205,6 +247,25 @@ def solicitar(lid, usuario, nota="", rol="analista"):
                     motivo=r["motivo"], nota=r.get("nota") or None, chofer_dni=r.get("chofer_dni"))
     r["aviso_mail"] = _avisar_jrt(r, f"{usuario} solicita la liberación de esta unidad." + (f" Nota: {r['nota']}" if r.get("nota") else ""),
                                   f"Solicitud de desbloqueo: {r['patentes']} ({r['transporte']})", usuario)
+    return r
+
+
+def reasignar(lid, jrt, usuario, rol="jrt", nota=""):
+    """«Pasar a otro JRT»: un JRT o admin elige quién la ve / aprueba (no vino el que correspondía, no es suya…)."""
+    r = obtener(lid)
+    if r["estado"] not in ("pendiente", "solicitada"):
+        raise Error(f"Esa solicitud ya está {r['estado_txt'].lower()}.")
+    j = next((x for x in auth.jrts() if x["usuario"] == (jrt or "").strip().lower()), None)
+    if not j:
+        raise Error("Elegí un JRT.")
+    with closing(db.con()) as c, c:
+        c.execute("UPDATE liberaciones SET jrt=?, jrt_por=?, nota=COALESCE(NULLIF(?, ''), nota) WHERE id=?",
+                  (j["usuario"], usuario, (nota or "").strip()[:300], lid))
+    r = obtener(lid)
+    registro.anotar("reasigno_liberacion", usuario, rol, (r["transporte_id"], r["transporte"]), patente=r["patentes"],
+                    jrt=j["usuario"], nota=(nota or "").strip() or None)
+    r["aviso_mail"] = _avisar_jrt(r, f"{usuario} te pasó esta liberación para que la veas / apruebes." + (f" Nota: {nota.strip()}" if (nota or "").strip() else ""),
+                                  f"Liberación para vos: {r['patentes']} ({r['transporte']})", usuario)
     return r
 
 

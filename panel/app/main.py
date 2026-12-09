@@ -860,11 +860,12 @@ def liberaciones_pagina(req: Request):
     c = mail.config()
     return plantillas.TemplateResponse(req, "liberaciones.html", {
         "u": u, "puede_aprobar": "aprobar" in u["puede"], "hoy": db.hoy(), "estados": liberaciones.ESTADOS,
-        "jrt": liberaciones.destinos(u["usuario"])[0], "cc": liberaciones.destinos(u["usuario"])[1], "mail_activo": c["activo"]})
+        "jrt": liberaciones.destinos(u["usuario"])[0], "cc": liberaciones.destinos(u["usuario"])[1], "mail_activo": c["activo"],
+        "bases": [b["nombre"] for b in logica.bases(solo_activas=True)], "jrts": auth.jrts()})
 
 
 @app.get(PREFIJO + "/api/liberaciones")
-def api_liberaciones(req: Request, estado: str = "abiertas", desde: str = "", hasta: str = "", texto: str = "", id: str = ""):
+def api_liberaciones(req: Request, estado: str = "abiertas", desde: str = "", hasta: str = "", texto: str = "", id: str = "", para_mi: str = ""):
     _requiere(req, "gestion")
     if _int(id):
         try:
@@ -874,11 +875,19 @@ def api_liberaciones(req: Request, estado: str = "abiertas", desde: str = "", ha
     else:
         r = liberaciones.listar(estado, _fecha(desde, None) if desde else None, _fecha(hasta, None) if hasta else None, texto)
         filas, cuenta = r["filas"], r["cuenta"]
+    yo = _requiere(req, "gestion")["usuario"]
+    salida = []
     for x in filas:
         x["texto"] = liberaciones.texto(x)
         x["jrt_maestro"] = logica.jrt_maestro(x.get("transporte_id"))
-        x["para"], x["cc"] = liberaciones.destinos(None, x.get("transporte_id"))
-    return {"ok": True, "filas": filas, "cuenta": cuenta}
+        x["base_carga"] = liberaciones.base_de(x)
+        x["responsable"] = liberaciones.responsable(x)
+        x["para"], x["cc"] = liberaciones.destinos(None, r=x)
+        resp = (x["responsable"] or {}).get("usuario")
+        x["para_mi"] = resp is None or resp == yo or ((auth.suplente_activo(resp) or {}).get("usuario") == yo)
+        if para_mi != "1" or x["para_mi"]:
+            salida.append(x)
+    return {"ok": True, "filas": salida, "cuenta": cuenta}
 
 
 @app.post(PREFIJO + "/api/liberaciones/{lid}/{accion}")
@@ -888,7 +897,11 @@ async def api_liberacion_accion(req: Request, lid: int, accion: str):
     b = await req.json() if (await req.body()) else {}
     try:
         if accion == "solicitar":
-            r = liberaciones.solicitar(lid, u["usuario"], b.get("nota", ""), rol=u["rol"])
+            r = liberaciones.solicitar(lid, u["usuario"], b.get("nota", ""), rol=u["rol"], base=b.get("base"))
+        elif accion == "reasignar":
+            if "aprobar" not in u["puede"]:
+                raise HTTPException(403, "Solo un JRT o un administrador pasa la liberación a otro JRT")
+            r = liberaciones.reasignar(lid, b.get("jrt"), u["usuario"], u["rol"], b.get("nota", ""))
         elif accion in ("aprobar", "rechazar"):
             if "aprobar" not in u["puede"]:
                 raise HTTPException(403, "Solo el JRT aprueba o rechaza desbloqueos")

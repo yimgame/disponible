@@ -16,6 +16,7 @@
       <label for="desde">Desde <input type="date" id="desde"></label>
       <label for="hasta">Hasta <input type="date" id="hasta"></label>
       <label for="f-txt">Patente, transporte o chofer <input id="f-txt" type="search" size="22"></label>
+      <label class="switch" title="Las que te llegan a vos (o a quien estás cubriendo) y las que no tienen JRT"><input type="checkbox" id="f-mias" {{ 'checked' if u.rol == 'jrt' }}> Solo las mías</label>
       <button type="button" class="pri" id="btn-ver">Ver</button>
     </div>
     <div class="kpis" id="kpis"></div>
@@ -35,7 +36,8 @@
 .kpis { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .5rem; }
 .lib.foco { box-shadow: 0 0 0 2px var(--ok); }
 </style>
-<script>const P = "{{ P }}", HOY = "{{ hoy }}", APRUEBA = {{ 'true' if puede_aprobar else 'false' }}, JRT = {{ jrt | tojson }}, CC = {{ cc | tojson }}, ESTADOS = {{ estados | tojson }};</script>
+<script>const P = "{{ P }}", HOY = "{{ hoy }}", APRUEBA = {{ 'true' if puede_aprobar else 'false' }}, JRT = {{ jrt | tojson }}, CC = {{ cc | tojson }}, ESTADOS = {{ estados | tojson }},
+  BASES = {{ bases | tojson }}, JRTS = {{ jrts | tojson }};</script>
 {% raw %}
 <script>
 const $ = (id) => document.getElementById(id);
@@ -46,7 +48,7 @@ const dmy = (f) => f ? `${f.slice(8, 10)}/${f.slice(5, 7)}/${f.slice(0, 4)}` : "
 let FILAS = [];
 const q0 = new URLSearchParams(location.search), ID = q0.get("id");
 $("desde").value = restar(HOY, 29); $("hasta").value = HOY;
-["f-est"].forEach((id) => $(id).onchange = ver);
+["f-est", "f-mias"].forEach((id) => $(id).onchange = () => ver(true));
 $("f-txt").onkeydown = (e) => { if (e.key === "Enter") ver(); };
 $("btn-ver").onclick = () => { history.replaceState(null, "", location.pathname); ver(true); };
 function docs(g) {
@@ -59,17 +61,22 @@ function tarjeta(f) {
   const abierta = ["pendiente", "solicitada"].includes(f.estado);
   const cuando = (x) => x ? x.slice(8, 10) + "/" + x.slice(5, 7) + " " + x.slice(11, 16) : "";
   return `<section class="card lib e-${esc(f.estado)} ${ID && String(f.id) === ID ? "foco" : ""}" data-id="${f.id}">
-    <div class="t"><h3>#${f.id} · ${esc(f.transporte || "")} · <span class="pat">${esc(f.patentes || "")}</span>${f.jrt_maestro ? ` <span class="chip" title="JRT del transporte en el maestro de proveedores">JRT ${esc(f.jrt_maestro)}</span>` : ""}</h3>
+    <div class="t"><h3>#${f.id} · ${esc(f.transporte || "")} · <span class="pat">${esc(f.patentes || "")}</span></h3>
       <span><span class="chip ${f.estado === "aprobada" || f.estado === "sin_bloqueo" ? "ok" : f.estado === "rechazada" ? "bad" : "warn"}">${esc(f.estado_txt)}</span>
       <span class="quien">puesta disponible ${cuando(f.creado)}</span></span></div>
+    <div>${f.responsable ? `<span class="chip ${f.para_mi ? "ok" : ""}" title="${esc(f.responsable.por)}">→ ${esc(f.responsable.nombre || f.responsable.usuario)}</span> <span class="quien">${esc(f.responsable.por)}</span>`
+        : `<span class="chip warn">→ todos los JRT</span> <span class="quien">no se sabe la base, ni el JRT del analista ni el del maestro</span>`}
+      ${f.base_carga ? ` · <span class="quien">base de la carga: <b>${esc(f.base_carga)}</b></span>` : ""}</div>
     ${f.chofer_dni ? `<div>👤 ${esc(f.chofer_nombre || "")} <span class="quien">DNI ${esc(f.chofer_dni)}</span></div>` : ""}
     <p class="motivo">⛔ ${esc(f.motivo || "bloqueada")}</p>
     <div class="docs">${docs(f.gcg)}</div>
     <div class="quien">${f.solicitada_por ? `Solicitada por <b>${esc(f.solicitada_por)}</b> el ${cuando(f.solicitada_en)}. ` : ""}${f.resuelta_por ? `${f.estado === "aprobada" ? "Aprobada" : f.estado === "rechazada" ? "Rechazada" : "Cerrada"} por <b>${esc(f.resuelta_por)}</b> el ${cuando(f.resuelta_en)}. ` : ""}${f.nota ? "Nota: " + esc(f.nota) + ". " : ""}${f.mail ? "✉ " + esc(f.mail) : ""}</div>
     <div class="bots">
       ${abierta ? `<input type="text" maxlength="300" placeholder="Nota (opcional)" data-nota="${f.id}">` : ""}
-      ${abierta && f.estado === "pendiente" ? `<button type="button" class="pri" data-acc="solicitar">🙋 Solicitar liberación</button>` : ""}
+      ${abierta && f.estado === "pendiente" ? `<select data-base="${f.id}" title="Base de la carga: define a qué JRT le llega"><option value="">Base de la carga…</option>${BASES.map((b) => `<option ${b === f.base_carga ? "selected" : ""}>${esc(b)}</option>`).join("")}</select>
+        <button type="button" class="pri" data-acc="solicitar">🙋 Solicitar liberación</button>` : ""}
       ${abierta && APRUEBA ? `<button type="button" class="pri" data-acc="aprobar">✔ Aprobar</button><button type="button" class="mal" data-acc="rechazar">✖ Rechazar</button>` : ""}
+      ${abierta && APRUEBA ? `<select data-jrt="${f.id}"><option value="">↪ Pasar a otro JRT…</option>${JRTS.filter((j) => !f.responsable || j.usuario !== f.responsable.usuario).map((j) => `<option value="${esc(j.usuario)}">${esc(j.nombre || j.usuario)}</option>`).join("")}</select>` : ""}
       <button type="button" data-compartir="mail">✉ Mail</button>
       <button type="button" data-compartir="wa">💬 WhatsApp</button>
       <button type="button" data-compartir="copiar">📋 Copiar</button>
@@ -78,7 +85,7 @@ function tarjeta(f) {
 async function ver(sinId) {
   $("estado").textContent = "cargando…";
   const q = (ID && !sinId) ? new URLSearchParams({ id: ID })
-    : new URLSearchParams({ estado: $("f-est").value, desde: $("desde").value, hasta: $("hasta").value, texto: $("f-txt").value });
+    : new URLSearchParams({ estado: $("f-est").value, desde: $("desde").value, hasta: $("hasta").value, texto: $("f-txt").value, para_mi: $("f-mias").checked ? "1" : "" });
   const r = await fetch(P + "/api/liberaciones?" + q, { credentials: "same-origin" }); const d = await r.json();
   if (!r.ok || !d.ok) { $("estado").textContent = d.error || "error"; return; }
   FILAS = d.filas;
@@ -92,6 +99,19 @@ function copiar(txt) {
   if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(txt).then(ok);
   const ta = document.createElement("textarea"); ta.value = txt; document.body.appendChild(ta); ta.select(); document.execCommand("copy"); ta.remove(); ok();
 }
+// ↪ pasar a otro JRT (JRT / admin)
+$("lista").onchange = async (e) => {
+  const s = e.target.closest("[data-jrt]"); if (!s || !s.value) return;
+  const f = FILAS.find((x) => String(x.id) === s.dataset.jrt), j = JRTS.find((x) => x.usuario === s.value);
+  const nota = (s.closest(".lib").querySelector("[data-nota]") || {}).value || "";
+  if (!confirm(`¿Pasarle la liberación de ${f.patentes} a ${j.nombre || j.usuario}? Le llega el mail y la ve como suya.`)) { s.value = ""; return; }
+  try {
+    const r = await fetch(`${P}/api/liberaciones/${f.id}/reasignar`, { method: "POST", credentials: "same-origin",
+      headers: { "Content-Type": "application/json" }, body: JSON.stringify({ jrt: s.value, nota }) });
+    const d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.error || d.detail || "No se pudo");
+    ver(true);
+  } catch (er) { alert(er.message); s.value = ""; }
+};
 $("lista").onclick = async (e) => {
   const b = e.target.closest("button"); if (!b) return;
   const card = b.closest(".lib"), f = FILAS.find((x) => String(x.id) === card.dataset.id);
@@ -108,7 +128,7 @@ $("lista").onclick = async (e) => {
     b.disabled = true;
     try {
       const r = await fetch(`${P}/api/liberaciones/${f.id}/${b.dataset.acc}`, { method: "POST", credentials: "same-origin",
-        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nota }) });
+        headers: { "Content-Type": "application/json" }, body: JSON.stringify({ nota, base: (card.querySelector("[data-base]") || {}).value || "" }) });
       const d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.error || d.detail || "No se pudo");
       ver(true);
     } catch (er) { alert(er.message); b.disabled = false; }
