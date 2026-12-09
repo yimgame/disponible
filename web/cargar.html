@@ -108,6 +108,19 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
   .ch .bloq { color: var(--bad); font-weight: 700; font-size: .9rem; margin: 0; }
   .cr { background: var(--bg); border-radius: 10px; padding: .7rem .8rem; display: grid; gap: .3rem; border-left: 4px solid var(--accent); }
   .cr.fact { border-left-color: var(--refri); opacity: .75; }
+  .vistas { display: inline-flex; } .vistas button { font: inherit; font-size: .9rem; padding: .35rem .8rem; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
+  .vistas button:first-child { border-radius: 999px 0 0 999px; } .vistas button:last-child { border-radius: 0 999px 999px 0; }
+  .vistas button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  body.vc-tabla.tab-crono main { max-width: 100%; }
+  .card > *, main > * { min-width: 0; } .tabla-crono { max-width: 100%; }
+  .tabla-crono { overflow: auto; max-height: 75vh; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+  .tabla-crono table { border-collapse: collapse; font-size: .8rem; }
+  .tabla-crono th, .tabla-crono td { padding: .35rem .5rem; border-bottom: 1px solid var(--line); white-space: nowrap; text-align: left; vertical-align: top; }
+  .tabla-crono th { position: sticky; top: 0; background: var(--card); font-size: .7rem; color: var(--muted); z-index: 1; }
+  .tabla-crono td.cli { white-space: normal; min-width: 16rem; } .tabla-crono tr.fact td { opacity: .7; }
+  .tabla-crono td.acc-t { display: flex; gap: .2rem; } .tabla-crono td.acc-t button { font: inherit; padding: .15rem .4rem; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); cursor: pointer; }
+  .tabla-crono td.acc-t button.pri { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+  .tabla-crono tr.eleg-tr td { border-bottom: 0; padding: 0 .5rem; white-space: normal; }
   .cross-aviso { background: color-mix(in srgb, var(--warn) 14%, transparent); border: 1px solid var(--warn); border-radius: 8px; padding: .45rem .6rem; font-size: .9rem; }
   .cr .t { display: flex; justify-content: space-between; gap: .5rem; align-items: baseline; flex-wrap: wrap; }
   .cr .num { font-family: var(--mono); font-weight: 800; font-size: 1.05rem; }
@@ -146,6 +159,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
   <section class="card" id="crono">
     <h2>Tus cargas asignadas</h2>
     <p class="vacio" id="crono-sub">Cargando…</p>
+    <div class="vistas" role="group" aria-label="Vista del crono"><button type="button" data-vc="tarjetas">▤ Tarjetas</button><button type="button" data-vc="tabla">▦ Crono completo</button></div>
     <div id="crono-lista"></div>
     <button type="button" class="accion" id="b-excel-crono" hidden>⬇ Bajar Excel (todas tus cargas)</button>
   </section>
@@ -336,7 +350,9 @@ function pintar(d) {
 async function cargar() {
   if (!T) { $('sub').textContent = 'Falta el código del link. Pedile el link a tu analista de transporte.'; return; }
   try { const r = await fetch(API); const d = await r.json();
-    if (!r.ok || !d.ok) throw new Error(d.error || d.detail || 'Link inválido'); pintar(d);
+    if (!r.ok || !d.ok) throw new Error(d.error || d.detail || 'Link inválido');
+    if (d.tipo === 'custodia') { location.replace('/panel/publico/ct/' + encodeURIComponent(T)); return; }   // empresa de custodia: su app
+    pintar(d);
   } catch (e) { $('sub').textContent = e.message + '. Pedile el link nuevo a tu analista.'; }
 }
 
@@ -452,6 +468,23 @@ setInterval(() => {
       || (a && ['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName))) return;
   cargarCrono();
 }, 60000);
+// Vista del crono: tarjetas (vertical, para el celular) o el crono completo en tabla (todas las columnas). Se recuerda.
+let VC = 'tarjetas';
+try { VC = localStorage.getItem('tte_vista_crono') || 'tarjetas'; } catch (e) {}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-vc]'); if (!b) return;
+  VC = b.dataset.vc; try { localStorage.setItem('tte_vista_crono', VC); } catch (er) {} cargarCrono(); });
+function tablaCrono() {
+  const cols = [{ campo: 'base', titulo: 'BASE' }, ...COLS_CRONO];
+  const sinUnidad = (f) => !f.facturada && !f.uso_id && (!(f.tractor || '').trim() || ['-', '--'].includes((f.tractor || '').trim()));
+  return `<div class="tabla-crono"><table><thead><tr><th></th>${cols.map((c) => `<th>${esc(c.titulo)}</th>`).join('')}</tr></thead><tbody>` +
+    CRONO.map((f) => `<tr class="${f.facturada ? 'fact' : ''}"><td class="acc-t">
+        ${sinUnidad(f) ? `<button type="button" class="pri" data-unidad-para="${f.id}" title="Asignar unidad">🚛</button>` : ''}
+        <button type="button" data-editar="${f.uso_id ? f.id : (f.cross_uso_id || f.id)}" ${f.facturada || !(f.uso_id || f.cross_uso_id) ? 'disabled' : ''} title="Editar">✏️</button>
+        <button type="button" data-copiar="${f.id}" title="Copiar">📋</button><button type="button" data-wa="${f.id}" title="WhatsApp al chofer">💬</button></td>` +
+      cols.map((c) => `<td class="${c.campo === 'cliente' ? 'cli' : ''}">${esc(f[c.campo] ?? '')}${c.campo === 'carga' && f.cross && f.cross.length ? ' 🔀' : ''}</td>`).join('') + `</tr>` +
+      (sinUnidad(f) ? `<tr class="eleg-tr"><td colspan="${cols.length + 1}"><div class="eleg" data-eleg-carga="${f.id}" hidden></div></td></tr>` : '')).join('') +
+    '</tbody></table></div>';
+}
 async function cargarCrono() {
   try {
     const r = await fetch(API + '/crono'); const d = await r.json();
@@ -462,6 +495,9 @@ async function cargarCrono() {
     $('b-excel-crono').hidden = !CRONO.length;
     $('crono-sub').textContent = CRONO.length ? `${CRONO.length} carga(s) en el crono. Lo que cambie tu analista se ve acá; salen de esta lista cuando se pasan al histórico.`
       : 'Todavía no tenés cargas asignadas. Cuando tu analista te asigne una, aparece acá.';
+    document.body.classList.toggle('vc-tabla', VC === 'tabla');
+    document.querySelectorAll('[data-vc]').forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.vc === VC)));
+    if (VC === 'tabla') { $('crono-lista').innerHTML = tablaCrono(); return; }
     let dia = '';
     $('crono-lista').innerHTML = CRONO.map((f) => {
       const cab = f.fecha_p_iso !== dia ? `<p class="dia">${f.fecha_p_iso ? 'Carga del ' + dmy(f.fecha_p_iso) : 'Sin fecha'}</p>` : '';

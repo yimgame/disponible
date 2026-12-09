@@ -183,6 +183,10 @@ tr.sin-asignar td.tte { color: var(--bad); font-weight: 700; }
 tr.en-planta td:nth-child(2) { box-shadow: inset 4px 0 0 var(--refri); }
 .sv-par { display: inline-flex; gap: 2px; margin: 2px 4px 2px 0; }
 a.boton { display: inline-block; padding: .15rem .5rem; border: 1px solid var(--accent); border-radius: 6px; color: var(--accent); text-decoration: none; font-weight: 700; font-size: .8rem; }
+td.cus-rojo { background: var(--bad-bg) !important; color: var(--bad); font-weight: 700; }
+td.cus-amarillo { background: var(--warn-bg) !important; color: var(--warn); font-weight: 700; }
+td.cus-verde { background: var(--ok-bg) !important; color: var(--ok); font-weight: 700; }
+td.cus-rojo small, td.cus-amarillo small, td.cus-verde small { font-weight: 400; color: var(--muted); }
 td.lib-pend { background: var(--bad-bg) !important; } td.lib-pend a { color: var(--bad); font-weight: 800; text-decoration: none; }
 td.lib-ok { background: var(--ok-bg) !important; } td.lib-ok a { color: var(--ok); font-weight: 800; text-decoration: none; }
 td.tte .chip { font-size: .72rem; }
@@ -284,6 +288,15 @@ function pintar() {
       }
       if (c.campo === "carga" && f.cross && f.cross.length)   // cross docking: la misma carga en varias bases
         return `<td class="nw">${esc(v)} <span class="chip warn" title="Cross docking — carga en: ${esc(f.cross.map((x) => `${x.base} ${x.fecha_p || ""} ${x.hora_p || ""}`).join(" → "))}">🔀 CROSS ${f.cross.findIndex((x) => x.id === f.id) + 1}/${f.cross.length}</span></td>`;
+      if (c.campo === "custodia") {            // custodia: 🔴 sin informar a la empresa · 🟡 informada / vista · 🟢 móvil confirmado
+        const cu = f.cust, pide = !vacia(v) && !["0", "NO"].includes(String(v).trim().toUpperCase());
+        if (cu && cu.estado !== "na") {
+          const ico = { rojo: "🔴", amarillo: "🟡", verde: "🟢" }[cu.estado];
+          return `<td class="cus-${cu.estado}" title="${esc(cu.empresa)} — ${esc(cu.estado_txt)}">${ico} ${esc(cu.empresa)}${cu.rechazada ? " ✖ no cubre" : cu.movil ? " · " + esc(cu.movil.split(" · ")[0]) : ""}<br><small>${esc(v)}</small></td>`;
+        }
+        if (cu) return `<td title="${esc(cu.estado_txt)}">📡 ${esc(cu.empresa)}<br><small>${esc(v)}</small></td>`;
+        if (pide && !f.facturada) return `<td class="cus-rojo" title="La planilla pide custodia y todavía no se asignó empresa (🛡 Custodia)">🔴 sin empresa<br><small>${esc(v)}</small></td>`;
+      }
       const lib = f.lib && f.lib[c.campo];
       if (lib && !vacia(v)) {                  // liberación: rojo pendiente / rechazada, verde aprobada
         const ok = ["aprobada", "sin_bloqueo"].includes(lib.estado);
@@ -457,7 +470,8 @@ $("cu-ok").onclick = async (ev) => {
     const horarios = {};
     document.querySelectorAll("#cu-tabla tbody tr").forEach((tr) => { horarios[tr.dataset.cid] = { fecha: tr.querySelector(".cu-f").value, hora: tr.querySelector(".cu-h").value }; });
     const r = await api("/api/crono-lote/custodia", { ids: [...SEL], empresa_id, motivo: $("cu-motivo").value, horarios });
-    $("d-custodia").close(); await ver(); estado(`🛡 ${r.n} carga(s) registradas con custodia (ver 🛡 Custodias)`);
+    $("d-custodia").close(); await ver(); estado(`🛡 ${r.n} carga(s) con custodia` + (r.mail ? ` · ✉ ${r.mail}` : ""));
+    if (r.mail) setTimeout(() => ver(true), 6000);      // el mail sale en segundo plano: a los segundos pasa a 🟡
   } catch (e) { alert(e.message); }
 };
 // Mail al transporte elegido en el filtro: todas sus cargas del rango, al mail del maestro de proveedores

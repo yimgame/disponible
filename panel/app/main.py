@@ -9,6 +9,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from contextlib import closing
 from datetime import date, timedelta
@@ -524,6 +525,10 @@ def api_crono(req: Request, base: str = "", desde: str = "", hasta: str = "", es
         return _err(e)
     if base:                                   # objetivo diario de bultos de la base (sin los filtros de estado / transporte)
         d["bultos"] = crono.bultos_por_dia(base, d["desde"], d["hasta"])
+    cu = custodias.por_crono([f["id"] for f in d["filas"]])   # custodia: rojo sin informar, amarillo informada, verde móvil confirmado
+    for f in d["filas"]:
+        if f["id"] in cu:
+            f["cust"] = cu[f["id"]]
     m = liberaciones.marcas()                  # unidad / chofer con liberación: rojo pendiente, verde aprobada
     for f in d["filas"]:
         lib = {k: m["pat"].get(logica.norm_patente(f.get(k))) for k in ("tractor", "semi") if f.get(k)}
@@ -655,8 +660,9 @@ async def api_crono_lote(req: Request, accion: str):
         if accion == "historico":                  # las despachadas pasan al Histórico (salen del crono)
             return {"ok": True, "n": crono.enviar_historico(b.get("ids") or [], u["usuario"])}
         if accion == "custodia":                   # empresa de custodia para las cargas seleccionadas
-            return {"ok": True, "n": custodias.asignar(b.get("ids") or [], b.get("empresa_id"), b.get("motivo"), u["usuario"], u["rol"],
-                                                      b.get("fecha"), b.get("hora"), b.get("horarios"))}
+            n = custodias.asignar(b.get("ids") or [], b.get("empresa_id"), b.get("motivo"), u["usuario"], u["rol"],
+                                  b.get("fecha"), b.get("hora"), b.get("horarios"))
+            return {"ok": True, "n": n, "mail": _mail_custodia_auto([int(x) for x in b.get("ids") or []], u)}
     except (logica.Error, ValueError) as e:
         return _err(e)
     raise HTTPException(404)
@@ -873,6 +879,47 @@ def api_custodias_planillas(req: Request, ids: str = ""):
     return Response(custodias.pdf(filas), media_type="application/pdf", headers={"Content-Disposition": f'inline; filename="{nombre}"'})
 
 
+def _custodia_token(token):
+    t = _transporte_token(token)
+    if (t.get("tipo") or "transporte") != "custodia":
+        raise HTTPException(404, "Este link no es de una empresa de custodia")
+    return t
+
+
+@app.get(PREFIJO + "/publico/ct/{token}", response_class=HTMLResponse)
+def publico_custodia_app(req: Request, token: str):
+    """App de la empresa de custodia: sus cargas y el formulario del móvil (patente, chofer y acompañante)."""
+    t = _custodia_token(token)
+    return plantillas.TemplateResponse(req, "custodia_app.html", {"t": t, "token": token, "P": PREFIJO})
+
+
+@app.get(PREFIJO + "/publico/ct/{token}/cargas")
+def publico_custodia_cargas(token: str):
+    t = _custodia_token(token)
+    filas = custodias.de_empresa(t["id"])
+    for f in filas:
+        f["planilla"] = f"{PREFIJO}/publico/custodia/{custodias.token(f['id'])}.pdf"
+    return {"ok": True, "empresa": t["nombre"], "hoy": db.hoy(), "filas": filas}
+
+
+@app.post(PREFIJO + "/publico/ct/{token}/{cid}/rechazar")
+async def publico_custodia_rechazar(token: str, cid: int, req: Request):
+    t = _custodia_token(token)
+    try:
+        return {"ok": True, "fila": custodias.rechazar(t, cid, (await req.json()).get("motivo"))}
+    except logica.Error as e:
+        return _err(e)
+
+
+@app.post(PREFIJO + "/publico/ct/{token}/{cid}")
+async def publico_custodia_movil(token: str, cid: int, req: Request):
+    t = _custodia_token(token)
+    try:
+        return {"ok": True, "fila": custodias.confirmar_movil(t, cid, await req.json())}
+    except logica.Error as e:
+        return _err(e)
+
+
 @app.get(PREFIJO + "/publico/custodia/{token}")
 def publico_custodia(token: str):
     """Link de la planilla de UNA carga para la empresa de custodia (va en el mail). Solo el PDF."""
@@ -881,6 +928,63 @@ def publico_custodia(token: str):
         raise HTTPException(404, "Link inválido")
     return Response(custodias.pdf([x]), media_type="application/pdf",
                     headers={"Content-Disposition": f'inline; filename="planilla-custodia-{x["carga"]}.pdf"'})
+
+
+def _mail_custodia(filas, e, para, u, xlsx=None):
+    """Mail a la empresa de custodia: link a su app (confirma el móvil), planilla PDF de cada carga (adjunta + link), tabla y Excel.
+    Devuelve el error o None; si sale, las marca enviadas (amarillo)."""
+    filas = [custodias.tope_km(f) for f in filas]                    # distancias > 150 km → «150 KM»
+    adjuntos = [(f"custodias-{re.sub(r'[^A-Za-z0-9_-]+', '_', e['nombre'])}-{db.hoy()}.xlsx", xlsx,
+                 "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")] if xlsx else []
+    links = []
+    for f in filas:
+        adjuntos.append((f"planilla-custodia-{f['carga']}.pdf", custodias.pdf([f]), "application/pdf"))
+        links.append((f["carga"], mail.enlace(f"{PREFIJO}/publico/custodia/{custodias.token(f['id'])}.pdf")))
+    app_link = mail.enlace(f"/cargar?t={e['token']}") if e.get("token") else ""
+    cols = [("base", "BASE")] + [(c, t) for c, t, _ in crono.COLUMNAS]
+    asunto, intro, intro_txt = mail.plantilla("custodia", empresa=e["nombre"], cantidad=len(filas), fecha=db.hoy(),
+                                              cargas=", ".join(dict.fromkeys(f["carga"] for f in filas)),
+                                              base=", ".join(sorted({f["base"] for f in filas if f.get("base")})),
+                                              usuario=u.get("nombre") or u["usuario"])
+    boton = (f'<p style="margin:14px 0"><a href="{mail.e(app_link)}" style="background:#1f6f4a;color:#fff;padding:9px 16px;border-radius:6px;'
+             f'text-decoration:none;font-weight:bold">🛡 Confirmar el móvil de cada carga</a></p>'
+             f'<p style="font-size:12px;color:#666">En ese link ven sus cargas y cargan el móvil asignado: patente, DNI del chofer y del acompañante.</p>') if app_link else ""
+    lista_links = ("<p><b>📄 Planilla de solicitud y control de cada carga</b> (también van adjuntas en PDF):</p><ul>"
+                   + "".join(f'<li><a href="{mail.e(l)}">Carga {mail.e(c)}</a></li>' if l else f"<li>Carga {mail.e(c)} (adjunta)</li>" for c, l in links)
+                   + "</ul>")
+    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{boton}{lista_links}{mail.tabla_html(cols, filas)}'
+              f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')
+    txt = (intro_txt + (f"\n\nConfirmen el móvil en: {app_link}" if app_link else "") + "\n\nPlanillas:\n"
+           + "\n".join(f"Carga {c}: {l or '(adjunta)'}" for c, l in links) + "\n\n" + "\t".join(t for _, t in cols))
+    err = mail.enviar(para, asunto, cuerpo, txt, adjuntos=adjuntos)
+    if not err:
+        custodias.marcar_enviado([f["id"] for f in filas], u["usuario"], ", ".join(para))
+        registro.anotar("mando_mail_custodia", u["usuario"], u["rol"], e, cargas=len(filas), para=", ".join(para),
+                        carga=", ".join(f["carga"] for f in filas)[:300])
+    return err
+
+
+def _mail_custodia_auto(crono_ids, u):
+    """Al asignar la custodia, el mail sale solo a la empresa (si hay mail configurado y la empresa tiene mail)."""
+    if not mail.config()["activo"]:
+        return "mail no configurado: quedan en rojo hasta que se informe"
+    with closing(db.con()) as c:
+        ids = [r["id"] for r in c.execute(f"SELECT id FROM custodias WHERE crono_id IN ({','.join('?' * len(crono_ids))}) AND empresa_id > 0",
+                                          crono_ids)] if crono_ids else []
+    filas = custodias.por_ids(ids)
+    if not filas:
+        return None
+    e = logica.transporte(filas[0]["empresa_id"])
+    para = mail.destinatarios(e.get("mail") or "")
+    if not para:
+        return f"{e['nombre']} no tiene mail: quedan en rojo (cargalo en Transportes)"
+
+    def correr():
+        err = _mail_custodia(filas, e, para, u)
+        if err:
+            print(f"[custodia] mail automático a {para}: {err}", flush=True)
+    threading.Thread(target=correr, daemon=True).start()
+    return f"mail automático a {', '.join(para)}"
 
 
 @app.post(PREFIJO + "/api/custodias/mail")
@@ -902,39 +1006,18 @@ async def api_custodias_mail(req: Request):
     para = mail.destinatarios(b.get("para") or "") or mail.destinatarios(e.get("mail") or "")
     if not para:
         return _err(f"{e['nombre']} no tiene mail: cargalo en Transportes.")
-    adjuntos = []
+    datos = None
     if b.get("xlsx"):
         try:
             datos = base64.b64decode(b["xlsx"], validate=True)
             if len(datos) > 3_000_000:
                 raise ValueError
-            adjuntos.append((f"custodias-{re.sub(r'[^A-Za-z0-9_-]+', '_', e['nombre'])}-{db.hoy()}.xlsx", datos,
-                             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
         except (ValueError, TypeError):
             return _err("El Excel adjunto no es válido.")
-    # la planilla de cada carga: adjunta en PDF y con su link (mismo formato que la macro del Excel)
-    links = []
-    for f in filas:
-        adjuntos.append((f"planilla-custodia-{f['carga']}.pdf", custodias.pdf([f]), "application/pdf"))
-        links.append((f["carga"], mail.enlace(f"{PREFIJO}/publico/custodia/{custodias.token(f['id'])}.pdf")))
-    cols = [("base", "BASE")] + [(c, t) for c, t, _ in crono.COLUMNAS]
-    asunto, intro, intro_txt = mail.plantilla("custodia", empresa=e["nombre"], cantidad=len(filas), fecha=db.hoy(),
-                                              cargas=", ".join(dict.fromkeys(f["carga"] for f in filas)),
-                                              base=", ".join(sorted({f["base"] for f in filas if f.get("base")})),
-                                              usuario=u.get("nombre") or u["usuario"])
-    lista_links = ("<p><b>📄 Planilla de solicitud y control de cada carga</b> (también van adjuntas en PDF):</p><ul>"
-                   + "".join(f'<li><a href="{mail.e(u)}">Carga {mail.e(c)}</a></li>' if u else f"<li>Carga {mail.e(c)} (adjunta)</li>" for c, u in links)
-                   + "</ul>")
-    cuerpo = (f'<div style="font-family:Arial,sans-serif;font-size:14px">{intro}{lista_links}{mail.tabla_html(cols, filas)}'
-              f'<p style="color:#666;font-size:12px">Enviado desde el Disponible de unidades.</p></div>')
-    txt = intro_txt + "\n\nPlanillas:\n" + "\n".join(f"Carga {c}: {u or '(adjunta)'}" for c, u in links) + "\n\n" + "\t".join(t for _, t in cols) + "\n" + "\n".join("\t".join(str(f.get(c) or "") for c, _ in cols) for f in filas)
-    err = mail.enviar(para, asunto, cuerpo, txt, adjuntos=adjuntos)
+    err = _mail_custodia([f for f in custodias.por_ids(ids)], e, para, u, datos)
     if err:
         return _err(err)
-    custodias.marcar_enviado(ids, u["usuario"], ", ".join(para))
-    registro.anotar("mando_mail_custodia", u["usuario"], u["rol"], e, cargas=len(filas), para=", ".join(para),
-                    carga=", ".join(f["carga"] for f in filas)[:300])
-    return {"ok": True, "mensaje": f"Mail enviado a {', '.join(para)} con {len(filas)} carga(s), sus planillas en PDF" + (" y el Excel." if b.get("xlsx") else ".")}
+    return {"ok": True, "mensaje": f"Mail enviado a {', '.join(para)} con {len(filas)} carga(s), sus planillas en PDF, el link para confirmar el móvil" + (" y el Excel." if datos else ".")}
 
 
 # ------------------------------------------------------------------ Liberaciones (solicitudes de desbloqueo)
@@ -1110,7 +1193,7 @@ def _mio(t):
     with closing(db.con()) as c:
         unis = [dict(r) for r in c.execute("""SELECT patente, tipo, pallets, bloqueado FROM unidades
                                               WHERE nro_proveedor=? ORDER BY patente""", (t["nro_proveedor"] or "-",))]
-    return {"ok": True, "transporte": t["nombre"], "fecha": e["fecha"], "cuota": t["cuota_dia"],
+    return {"ok": True, "transporte": t["nombre"], "tipo": t.get("tipo") or "transporte", "fecha": e["fecha"], "cuota": t["cuota_dia"],
             "estado": e["transportes"][0] if e["transportes"] else None, "filas": e["filas"], "unidades": unis,
             **logica.recientes(t["id"])}
 

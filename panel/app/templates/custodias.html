@@ -28,11 +28,13 @@
       <button type="button" id="b-pdf" title="La PLANILLA DE SOLICITUD Y CONTROL DE CUSTODIAS de cada carga (la de la macro del Excel), una página por carga">📄 Planillas PDF</button>
     </div>
     <div class="tabla crono-tabla"><table id="t-c">
-      <thead><tr><th><input type="checkbox" id="sel-todo"></th><th>EMPRESA</th><th>FECHA CUSTODIA</th><th>HORA</th><th>BASE</th>{% for c in columnas %}<th>{{ c.titulo }}</th>{% endfor %}<th>Motivo</th><th>Registrada</th><th>Enviada</th></tr></thead>
+      <thead><tr><th><input type="checkbox" id="sel-todo"></th><th>EMPRESA</th><th>ESTADO / MÓVIL</th><th>FECHA CUSTODIA</th><th>HORA</th><th>BASE</th>{% for c in columnas %}<th>{{ c.titulo }}</th>{% endfor %}<th>Motivo</th><th>Registrada</th><th>Enviada</th></tr></thead>
       <tbody><tr><td colspan="45" class="vacio">Cargando…</td></tr></tbody>
     </table></div>
   </section>
-<style>#t-c td { white-space: nowrap; } #t-c td.cli, #t-c td.mot { white-space: normal; min-width: 16rem; } #t-c .emp { font-weight: 700; }</style>
+<style>td.est-rojo { background: var(--bad-bg); color: var(--bad); font-weight: 700; } td.est-amarillo { background: var(--warn-bg); color: var(--warn); font-weight: 700; }
+td.est-verde { background: var(--ok-bg); color: var(--ok); font-weight: 700; } td[class^="est-"] { white-space: normal !important; min-width: 14rem; }
+#t-c td { white-space: nowrap; } #t-c td.cli, #t-c td.mot { white-space: normal; min-width: 16rem; } #t-c .emp { font-weight: 700; }</style>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <script src="{{ P }}/static/filtros.js?v=1"></script>
 <script>const P = "{{ P }}", HOY = "{{ hoy }}", COLUMNAS = {{ columnas|tojson }},
@@ -44,7 +46,7 @@ const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
 let FILAS = [], VISTA = [], SEL = new Set();
-const FT = FiltroTabla(document.querySelector("#t-c thead tr"), [null, { campo: "empresa", titulo: "EMPRESA" }, { campo: "custodia_fecha", titulo: "FECHA CUSTODIA" }, { campo: "custodia_hora", titulo: "HORA" }, { campo: "base", titulo: "BASE" }, ...COLUMNAS,
+const FT = FiltroTabla(document.querySelector("#t-c thead tr"), [null, { campo: "empresa", titulo: "EMPRESA" }, { campo: "estado_txt", titulo: "ESTADO / MÓVIL" }, { campo: "custodia_fecha", titulo: "FECHA CUSTODIA" }, { campo: "custodia_hora", titulo: "HORA" }, { campo: "base", titulo: "BASE" }, ...COLUMNAS,
   { campo: "motivo", titulo: "Motivo" }, { campo: "registro_por", titulo: "Registrada por" }, { campo: "enviado_a", titulo: "Enviada a" }], () => pintar());
 $("desde").value = restar(HOY, 6); $("hasta").value = restar(HOY, -3);
 document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => { const d = Number(b.dataset.r); $("hasta").value = d === 1 ? restar(HOY, 1) : HOY; $("desde").value = d <= 1 ? $("hasta").value : restar(HOY, d - 1); ver(); });
@@ -61,7 +63,7 @@ async function ver() {
 function pintar() {
   VISTA = FT.aplicar(FILAS);
   $("ft-info").innerHTML = FT.activos() ? `· mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : "";
-  $("t-c").tBodies[0].innerHTML = VISTA.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td class="emp">${esc(f.empresa)} <a href="${P}/api/custodias/planillas.pdf?ids=${f.id}" target="_blank" rel="noopener" title="Planilla de esta carga (PDF)">📄</a></td><td>${esc(f.custodia_fecha)}</td><td>${esc(f.custodia_hora)}</td><td>${esc(f.base)}</td>` +
+  $("t-c").tBodies[0].innerHTML = VISTA.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td class="emp">${esc(f.empresa)} <a href="${P}/api/custodias/planillas.pdf?ids=${f.id}" target="_blank" rel="noopener" title="Planilla de esta carga (PDF)">📄</a></td><td class="est-${esc(f.estado)}">${{ rojo: "🔴 ", amarillo: "🟡 ", verde: "🟢 " }[f.estado] || ""}${esc(f.estado_txt)}</td><td>${esc(f.custodia_fecha)}</td><td>${esc(f.custodia_hora)}</td><td>${esc(f.base)}</td>` +
     COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
     `<td class="mot">${esc(f.motivo)}</td><td class="suave">${esc((f.registrada || "").slice(5, 16).replace("T", " "))} ${esc(f.registro_por || "")}</td>` +
     `<td class="suave">${f.enviado_en ? "✉ " + esc(f.enviado_en.slice(5, 16).replace("T", " ")) : ""}</td></tr>`).join("")
@@ -71,7 +73,7 @@ function pintar() {
 $("t-c").onchange = (e) => { const id = Number(e.target.dataset.sel); if (!id) return; e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; };
 $("sel-todo").onchange = (e) => { SEL = e.target.checked ? new Set(VISTA.map((f) => f.id)) : new Set(); pintar(); };
 const elegidas = () => (SEL.size ? FILAS.filter((f) => SEL.has(f.id)) : []);
-const COLS = () => [{ campo: "base", titulo: "BASE" }, ...COLUMNAS, { campo: "empresa", titulo: "EMPRESA CUSTODIA" }, { campo: "custodia_fecha", titulo: "FECHA CUSTODIA" }, { campo: "custodia_hora", titulo: "HORA CUSTODIA" }];
+const COLS = () => [{ campo: "base", titulo: "BASE" }, ...COLUMNAS, { campo: "empresa", titulo: "EMPRESA CUSTODIA" }, { campo: "movil_patente", titulo: "MÓVIL" }, { campo: "custodia_fecha", titulo: "FECHA CUSTODIA" }, { campo: "custodia_hora", titulo: "HORA CUSTODIA" }];
 // a la empresa de custodia se le informa hasta 150 km (más km requieren autorización del JRT)
 const KM_MAX = 150;
 function kmNum(t) {

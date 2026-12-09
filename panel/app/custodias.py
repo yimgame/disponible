@@ -56,7 +56,10 @@ def iniciar():
     with closing(db.con()) as c, c:
         c.executescript(ESQUEMA)
         cols = {r["name"] for r in c.execute("PRAGMA table_info(custodias)")}
-        for col in ("fecha", "hora", "token"):         # cuándo se pidió la custodia (2026-12-08); link de la planilla (12-09)
+        for col in ("fecha", "hora", "token",          # cuándo se pidió la custodia (2026-12-08); link de la planilla (12-09)
+                    # el móvil que confirma la empresa desde su app (12-09): patente + chofer + acompañante (sin GCG ni bloqueos)
+                    "movil_patente", "movil_dni1", "movil_nombre1", "movil_dni2", "movil_nombre2", "movil_obs",
+                    "movil_confirmado", "movil_por", "visto_en", "rechazo_en", "rechazo_motivo"):
             if col not in cols:
                 c.execute(f"ALTER TABLE custodias ADD COLUMN {col} TEXT")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS custodias_token ON custodias(token)")
@@ -110,7 +113,17 @@ def asignar(ids, empresa_id, motivo, usuario, rol="analista", fecha=None, hora=N
             fe, ho = _fh(h.get("fecha"), h.get("hora")) if h else (fecha, hora)
             c.execute("""INSERT INTO custodias (crono_id, base, carga, fecha_p_iso, empresa_id, empresa, motivo, foto, creado, usuario, fecha, hora)
                          VALUES (?,?,?,?,?,?,?,?,?,?,?,?)
-                         ON CONFLICT(crono_id) DO UPDATE SET empresa_id=excluded.empresa_id, empresa=excluded.empresa,
+                         ON CONFLICT(crono_id) DO UPDATE SET rechazo_en = NULL, rechazo_motivo = NULL,
+                         enviado_en = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.enviado_en END,
+                         enviado_a = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.enviado_a END,
+                         visto_en = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.visto_en END,
+                         movil_patente = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.movil_patente END,
+                         movil_dni1 = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.movil_dni1 END,
+                         movil_nombre1 = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.movil_nombre1 END,
+                         movil_dni2 = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.movil_dni2 END,
+                         movil_nombre2 = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.movil_nombre2 END,
+                         movil_confirmado = CASE WHEN custodias.empresa_id = excluded.empresa_id THEN custodias.movil_confirmado END,
+                         empresa_id=excluded.empresa_id, empresa=excluded.empresa,
                          motivo=COALESCE(NULLIF(excluded.motivo, ''), custodias.motivo), foto=excluded.foto,
                          creado=excluded.creado, usuario=excluded.usuario, fecha=excluded.fecha, hora=excluded.hora""",
                       (f["id"], f["base"], f["carga"], f.get("fecha_p_iso"), e["id"], e["nombre"],
@@ -171,7 +184,104 @@ def _armar(r):
             "id": r["id"], "empresa_id": r["empresa_id"], "empresa": r["empresa"], "motivo": r["motivo"] or "",
             "custodia_fecha": (f"{r['fecha'][8:10]}/{r['fecha'][5:7]}/{r['fecha'][:4]}" if r.get("fecha") else ""), "custodia_hora": r.get("hora") or "",
             "registrada": r["creado"], "registro_por": r["usuario"], "enviado_en": r["enviado_en"], "enviado_a": r["enviado_a"],
-            "token": r.get("token")}
+            "token": r.get("token"), "crono_id": r["crono_id"], **estado(r),
+            **{k: r.get(k) for k in ("movil_patente", "movil_dni1", "movil_nombre1", "movil_dni2", "movil_nombre2", "movil_obs",
+                                     "movil_confirmado", "movil_por", "visto_en", "rechazo_en", "rechazo_motivo")}}
+
+
+# ------------------------------------------------------------------ semáforo y app de la empresa (2026-12-09)
+def _dmh(iso):
+    return f"{iso[8:10]}/{iso[5:7]} {iso[11:16]}" if iso and len(iso) >= 16 else ""
+
+
+def movil_txt(r):
+    p = [r.get("movil_patente") or ""]
+    for n, d in ((r.get("movil_nombre1"), r.get("movil_dni1")), (r.get("movil_nombre2"), r.get("movil_dni2"))):
+        if n or d:
+            p.append(" ".join(x for x in ((n or "").strip(), f"DNI {d}" if d else "") if x))
+    return " · ".join(x for x in p if x)
+
+
+def estado(r):
+    """rojo = no se le informó a la empresa · amarillo = se le informó (mail) o ya la vio en su app · verde = confirmó el móvil.
+    Monitoreo satelital / cross no llevan móvil de esta base: «na»."""
+    if (r.get("empresa_id") or 0) <= 0:
+        return {"estado": "na", "estado_txt": r.get("empresa") or ""}
+    if r.get("rechazo_en"):
+        return {"estado": "rojo", "rechazada": True,
+                "estado_txt": f"✖ {r.get('empresa') or 'La empresa'} no puede cubrir ({_dmh(r['rechazo_en'])}): {r.get('rechazo_motivo') or ''} — asigná otra empresa"}
+    if r.get("movil_confirmado"):
+        return {"estado": "verde", "estado_txt": f"✔ Móvil confirmado {_dmh(r['movil_confirmado'])}: {movil_txt(r)}"}
+    if r.get("enviado_en") or r.get("visto_en"):
+        q = []
+        if r.get("enviado_en"):
+            q.append(f"informada por mail {_dmh(r['enviado_en'])}")
+        if r.get("visto_en"):
+            q.append(f"vista en la app {_dmh(r['visto_en'])}")
+        return {"estado": "amarillo", "estado_txt": "Esperando el móvil: " + ", ".join(q)}
+    return {"estado": "rojo", "estado_txt": "Sin informar a la empresa"}
+
+
+def por_crono(crono_ids):
+    """{crono_id: {estado, estado_txt, empresa, movil}} para pintar el crono."""
+    ids = [int(i) for i in crono_ids][:5000]
+    if not ids:
+        return {}
+    iniciar()
+    with closing(db.con()) as c:
+        regs = [dict(r) for r in c.execute(f"SELECT * FROM custodias WHERE crono_id IN ({','.join('?' * len(ids))})", ids)]
+    return {r["crono_id"]: {**estado(r), "empresa": r["empresa"], "movil": movil_txt(r), "id": r["id"]} for r in regs}
+
+
+def de_empresa(tid, marcar_visto=True):
+    """Lo que ve la empresa de custodia en su app: sus cargas pendientes de móvil y las de los últimos días."""
+    from datetime import date, timedelta
+    iniciar()
+    desde = (date.fromisoformat(db.hoy()) - timedelta(days=3)).isoformat()
+    with closing(db.con()) as c, c:
+        regs = [dict(r) for r in c.execute("""SELECT * FROM custodias WHERE empresa_id=? AND (movil_confirmado IS NULL
+                     OR COALESCE(fecha, fecha_p_iso, substr(creado, 1, 10)) >= ?) ORDER BY COALESCE(fecha, fecha_p_iso), hora, carga LIMIT 300""",
+                                              (tid, desde))]
+        if marcar_visto:
+            ahora = db.ahora_iso()
+            for r in regs:
+                if not r.get("visto_en"):
+                    c.execute("UPDATE custodias SET visto_en=? WHERE id=?", (ahora, r["id"]))
+                    r["visto_en"] = ahora
+    salida = []
+    for r in regs:
+        x = _armar(r)
+        x["destino"] = destino_final(x.get("cliente"))
+        x["km"] = tope_km(x).get("pk") if x.get("pk") else ""
+        salida.append(x)
+    return salida
+
+
+def confirmar_movil(t, cid, datos):
+    """La empresa de custodia confirma el móvil: patente + DNI (y nombre) del chofer y del acompañante. Sin GCG ni bloqueos."""
+    with closing(db.con()) as c:
+        r = c.execute("SELECT * FROM custodias WHERE id=? AND empresa_id=?", (int(cid), t["id"])).fetchone()
+    if not r:
+        raise logica.Error("Esa carga no es de tu empresa.")
+    pat = logica.norm_patente(datos.get("patente"))
+    if not logica.patente_valida(pat):
+        raise logica.Error("Revisá la patente del móvil (ej. AB123CD o ABC123).")
+    d1, d2 = logica.norm_dni(datos.get("dni1")), logica.norm_dni(datos.get("dni2"))
+    if not d1 or not re.fullmatch(r"\d{7,8}", d1):
+        raise logica.Error("Poné el DNI del chofer del móvil (7 u 8 números).")
+    if not d2 or not re.fullmatch(r"\d{7,8}", d2):
+        raise logica.Error("Poné el DNI del acompañante (7 u 8 números).")
+    if d1 == d2:
+        raise logica.Error("El chofer y el acompañante no pueden tener el mismo DNI.")
+    n1, n2 = logica._txt(datos.get("nombre1"), 80), logica._txt(datos.get("nombre2"), 80)
+    ahora = db.ahora_iso()
+    with closing(db.con()) as c, c:
+        c.execute("""UPDATE custodias SET movil_patente=?, movil_dni1=?, movil_nombre1=?, movil_dni2=?, movil_nombre2=?, movil_obs=?,
+                     movil_confirmado=?, movil_por=?, visto_en=COALESCE(visto_en, ?), rechazo_en=NULL, rechazo_motivo=NULL WHERE id=?""",
+                  (pat, d1, n1 or None, d2, n2 or None, logica._txt(datos.get("obs"), 200) or None, ahora, "app", ahora, r["id"]))
+    registro.anotar("confirmo_movil_custodia", t["nombre"], "custodia", t, patente=pat, carga=r["carga"], base=r["base"],
+                    chofer_dni=d1, acompanante_dni=d2, chofer=n1 or None, acompanante=n2 or None)
+    return por_ids([r["id"]])[0]
 
 
 # ------------------------------------------------------------------ planilla en PDF (reemplaza la macro del Excel, 2026-12-09)
@@ -226,6 +336,9 @@ def planilla(x):
             "dominio1": x.get("tractor") or "", "dominio2": x.get("semi") or "",
             "documento": x.get("carga") or "", "mercaderia": "", "facturar": "",
             "proveedor": proveedor, "pedido": x.get("carga") or "", "moviles": 1,
+            "custodios": " / ".join(" ".join(v for v in ((x.get(f"movil_nombre{i}") or "").strip(), f"DNI {x[f'movil_dni{i}']}" if x.get(f"movil_dni{i}") else "") if v)
+                                    for i in (1, 2) if x.get(f"movil_dni{i}") or x.get(f"movil_nombre{i}")),
+            "movil": x.get("movil_patente") or "",
             "lugar": x.get("base") or "", "destino": destino_final(x.get("cliente"))}
 
 
@@ -238,3 +351,32 @@ def marcar_enviado(ids, usuario, a_quien):
     with closing(db.con()) as c, c:
         for i in ids:
             c.execute("UPDATE custodias SET enviado_en=?, enviado_por=?, enviado_a=? WHERE id=?", (db.ahora_iso(), usuario, a_quien[:200], int(i)))
+
+
+def rechazar(t, cid, motivo):
+    """La empresa de custodia no puede cubrir la carga: queda en rojo con el motivo y se le avisa al analista que la asignó
+    (y a los administradores) para que asigne otra empresa."""
+    motivo = logica._txt(motivo, 200)
+    if len(motivo) < 3:
+        raise logica.Error("Poné el motivo (ej. no tenemos móvil disponible para ese horario).")
+    with closing(db.con()) as c:
+        r = c.execute("SELECT * FROM custodias WHERE id=? AND empresa_id=?", (int(cid), t["id"])).fetchone()
+    if not r:
+        raise logica.Error("Esa carga no es de tu empresa.")
+    ahora = db.ahora_iso()
+    with closing(db.con()) as c, c:
+        c.execute("""UPDATE custodias SET rechazo_en=?, rechazo_motivo=?, movil_confirmado=NULL, visto_en=COALESCE(visto_en, ?) WHERE id=?""",
+                  (ahora, motivo, ahora, r["id"]))
+    registro.anotar("rechazo_custodia", t["nombre"], "custodia", t, carga=r["carga"], base=r["base"], motivo=motivo)
+    from . import auth, mail
+    if mail.config()["activo"]:
+        quien = auth.datos(r["usuario"]) or {}
+        para = [quien["mail"]] if quien.get("mail") else mail.admins()
+        if para:
+            e = mail.e
+            html = (f'<div style="font-family:Arial,sans-serif;font-size:14px"><p><b style="color:#b3261e">✖ {e(t["nombre"])} no puede cubrir</b> la custodia de la '
+                    f'carga <b>{e(r["carga"])}</b> ({e(r["base"])}, {e((r["fecha"] or "")[8:10])}/{e((r["fecha"] or "")[5:7])} {e(r["hora"] or "")}).</p>'
+                    f'<p>Motivo: <b>{e(motivo)}</b></p><p>Hay que asignar otra empresa: en el Crono, marcá la carga → 🛡 Custodia.</p></div>')
+            mail.enviar_luego(para, f"Custodia rechazada: carga {r['carga']} · {t['nombre']} no puede cubrir", html,
+                              f"{t['nombre']} no puede cubrir la custodia de la carga {r['carga']} ({r['base']}). Motivo: {motivo}. Asigná otra empresa.")
+    return por_ids([r["id"]])[0]

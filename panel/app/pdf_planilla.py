@@ -120,7 +120,7 @@ def _pagina(d):
     bloque([("Fecha:", "", None), ("Hora de llegada de la custodia:", "", None), ("Hora de citación:", "", None),
             ("Hora de inicio de viaje:", "", None), ("Firma y Sello:", "", {"doble": True})],
            titulo="GUARDIA DE SEGURIDAD DADORA DE CARGA (Completar por el vigilador).", espacio=18)
-    bloque([("Custodios (Apellido y nombre):", "", None), ("Dominio del vehículo:", "", None), ("Satelital del vehículo:", "", None),
+    bloque([("Custodios (Apellido y nombre):", d.get("custodios"), None), ("Dominio del vehículo:", d.get("movil"), None), ("Satelital del vehículo:", "", None),
             ("Cantidad de kilómetros realizados:", "", None), ("Cantidad de horas de espera:", "", None),
             ("Motivo de horas de espera:", "", {"doble": True})],
            titulo="CUSTODIA ASIGNADA (Completar por los custodios).", espacio=18)
