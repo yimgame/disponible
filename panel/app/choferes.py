@@ -63,7 +63,8 @@ def listar(t, con_gcg=True):
         x = {"dni": dni, "nombre": g.get("nombre") or u["nombre"], "celular": g.get("celular") or "",
              "ultima": u["ultima"], "veces": u["veces"]}
         if con_gcg:
-            if logica.dueno_chofer(dni, t, True):             # dejó de ser suyo en GCG: no se muestra nada de él
+            dch = logica.dueno_chofer(dni, t, True)
+            if dch and dch["nivel"] == "bloqueo":             # dejó de ser suyo en GCG: no se muestra nada de él
                 continue
             det = logica.detalle_gcg([], dni).get("chofer") or {}
             ic = logica.info_chofer(dni)

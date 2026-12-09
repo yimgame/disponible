@@ -370,7 +370,18 @@ def transportes_pagina(req: Request, msg: str = "", error: str = ""):
     u = _requiere(req)
     return plantillas.TemplateResponse(req, "transportes.html", {
         "u": u, "transportes": logica.transportes(), "maestro": logica.transportistas_del_maestro(),
-        "bases": logica.bases(), "jrts": auth.jrts(), "jrt_maestro": logica.jrts_maestro(), "msg": msg, "error": error})
+        "bases": logica.bases(), "jrts": auth.jrts(), "jrt_maestro": logica.jrts_maestro(), "desvios": logica.desvios_cuit(),
+        "msg": msg, "error": error})
+
+
+@app.post(PREFIJO + "/cuit-desvio")
+async def cuit_desvio_post(req: Request):
+    """Marcar alineado un desvío de CUIT (sale de la lista; si vuelve a pasar, reaparece)."""
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    f = {k: str(v) for k, v in (await req.form()).items()}
+    logica.resolver_desvio_cuit(_int(f.get("transporte_id")), f.get("tipo"), f.get("clave"), f.get("cuit_gcg"), u["usuario"])
+    return RedirectResponse(f"{PREFIJO}/transportes?msg={quote('Desvío marcado como alineado.')}#cuits", 303)
 
 
 @app.post(PREFIJO + "/transportes")

@@ -15,7 +15,7 @@
         {% if gestion %}
         <td><input form="t{{ t.id }}" name="nombre" value="{{ t.nombre }}" maxlength="80"></td>
         <td><input form="t{{ t.id }}" name="nro_proveedor" value="{{ t.nro_proveedor or '' }}" size="8" list="maestro-nro" autocomplete="off" inputmode="numeric" data-fila="{{ t.id }}"></td><td class="suave">{{ jrt_maestro.get(t.id, '') }}</td>
-        <td><input form="t{{ t.id }}" name="cuit" value="{{ t.cuit or '' }}" size="12" inputmode="numeric" placeholder="30-12345678-9"></td>
+        <td><input form="t{{ t.id }}" name="cuit" value="{{ t.cuit or '' }}" size="14" placeholder="30-12345678-9" title="Si tiene más de un CUIT, separalos con coma (el primero es el principal)">{% if ',' in (t.cuit or '') %}<br><span class="chip warn" title="Tiene más de un CUIT: si una unidad o chofer está en GCG con otro que no es el primero, se avisa para alinearlo">{{ (t.cuit or '').split(',')|length }} CUIT</span>{% endif %}</td>
         <td><input form="t{{ t.id }}" name="cuota_dia" type="number" min="0" max="500" value="{{ t.cuota_dia }}" style="width:5rem"></td>
         <td><input form="t{{ t.id }}" name="telefono" value="{{ t.telefono or '' }}" size="13"></td>
         <td><input form="t{{ t.id }}" name="mail" value="{{ t.mail or '' }}" size="18" placeholder="si no, el del maestro"></td>
@@ -54,7 +54,7 @@
     <datalist id="maestro">{% for m in maestro %}<option value="{{ m.nombre }}">prov. {{ m.nro_proveedor }}{% if m.cuit %} · CUIT {{ m.cuit }}{% endif %}{% if m.unidades %} · {{ m.unidades }} unidades{% endif %}{% if m.estado %} · {{ m.estado }}{% endif %}{% if m.ya %} · ya dado de alta{% endif %}</option>{% endfor %}</datalist>
     <datalist id="maestro-nro">{% for m in maestro %}<option value="{{ m.nro_proveedor }}">{{ m.nombre }}</option>{% endfor %}</datalist>
     <label>Nº proveedor <input name="nro_proveedor" id="n-prov" size="10" list="maestro-nro" autocomplete="off" inputmode="numeric"></label>
-    <label>CUIT <input name="cuit" id="n-cuit" size="13" inputmode="numeric" placeholder="30-12345678-9"></label>
+    <label>CUIT <span class="suave">(si son varios, con coma)</span> <input name="cuit" id="n-cuit" size="16" placeholder="30-12345678-9"></label>
     <label>Cuota diaria <input name="cuota_dia" type="number" min="0" max="500" value="0" style="width:6rem"></label>
     <label>Celular (WhatsApp) <input name="telefono" id="n-tel" placeholder="5491122334455"></label>
     <label>Mail <input name="mail" placeholder="opcional; si no, el del maestro" size="22"></label>
@@ -64,6 +64,19 @@
   <p class="suave" id="n-aviso" aria-live="polite"></p>
   <p class="vacio">Escribí el <b>nombre</b> o el <b>nº de proveedor</b> y elegilo de la lista: se completan solos el nº, el <b>CUIT</b> y el celular con el maestro de proveedores (Importar). Con el nº el transporte ve sus unidades al cargar.
     Con el <b>CUIT</b> se controla en GCG que el transporte <b>solo ponga disponibles sus unidades</b> (contratista de la unidad); sin CUIT se controla con el nº de proveedor.</p>
+</section>
+{% endif %}
+{% if desvios %}
+<section class="card" id="cuits">
+  <h2>⚠ CUIT mezclados ({{ desvios|length }})</h2>
+  <p class="suave">Unidades o choferes que en GCG figuran con un CUIT del transporte que <b>no es el principal</b> (el primero cargado). Se aceptan,
+    pero el sistema trabaja con un solo CUIT: hay que alinearlo en GCG o en el maestro. Se le avisa al transporte al cargar y a los administradores por mail.</p>
+  <div class="tabla"><table><thead><tr><th>Transporte</th><th>Unidad / chofer</th><th>CUIT en GCG</th><th>CUIT principal</th><th class="n">Veces</th><th>Primera / última</th><th>Mail</th>{% if gestion %}<th></th>{% endif %}</tr></thead>
+    <tbody>{% for d in desvios %}<tr><td>{{ d.transporte }}</td><td>{{ '🚛 ' if d.tipo == 'unidad' else '👤 DNI ' }}{{ d.clave }}</td><td><b>{{ d.cuit_gcg }}</b></td><td>{{ d.cuit_principal }}</td>
+      <td class="n">{{ d.veces }}</td><td class="suave">{{ d.primero[8:10] }}/{{ d.primero[5:7] }} · {{ d.ultimo[8:10] }}/{{ d.ultimo[5:7] }} {{ d.ultimo[11:16] }}</td><td class="suave">{{ d.mail or '' }}</td>
+      {% if gestion %}<td><form method="post" action="{{ P }}/cuit-desvio"><input type="hidden" name="transporte_id" value="{{ d.transporte_id }}"><input type="hidden" name="tipo" value="{{ d.tipo }}">
+        <input type="hidden" name="clave" value="{{ d.clave }}"><input type="hidden" name="cuit_gcg" value="{{ d.cuit_gcg }}"><button class="chico">✔ Alineado</button></form></td>{% endif %}</tr>{% endfor %}</tbody>
+  </table></div>
 </section>
 {% endif %}
 <section class="card" id="bases">

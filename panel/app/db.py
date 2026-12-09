@@ -55,6 +55,11 @@ CREATE TABLE IF NOT EXISTS proveedores (
 CREATE INDEX IF NOT EXISTS proveedores_cuit ON proveedores(cuit);
 
 -- Bases / destinos a los que se asignan las unidades (lista que se administra en el panel).
+-- Desvíos de CUIT: unidad / chofer que en GCG figura con un CUIT del transporte que no es el principal (2026-12-09).
+CREATE TABLE IF NOT EXISTS cuit_desvios (
+    transporte_id INTEGER NOT NULL, tipo TEXT NOT NULL, clave TEXT NOT NULL, cuit_gcg TEXT NOT NULL, cuit_principal TEXT,
+    transporte TEXT, primero TEXT, ultimo TEXT, veces INTEGER NOT NULL DEFAULT 1, mail TEXT, resuelto TEXT,
+    PRIMARY KEY (transporte_id, tipo, clave, cuit_gcg));
 CREATE TABLE IF NOT EXISTS bases (
     id INTEGER PRIMARY KEY AUTOINCREMENT, nombre TEXT NOT NULL UNIQUE COLLATE NOCASE, tipo TEXT,
     activo INTEGER NOT NULL DEFAULT 1, creado TEXT);

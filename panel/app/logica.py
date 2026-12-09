@@ -78,11 +78,14 @@ def guardar_transporte(datos, tid=None):
     nombre = _txt(datos.get("nombre"), 80)
     if len(nombre) < 2:
         raise Error("Poné el nombre del transporte.")
-    cuit = re.sub(r"\D", "", str(datos.get("cuit") or ""))
-    if not cuit and datos.get("nro_proveedor"):
-        cuit = (proveedor(datos.get("nro_proveedor")) or {}).get("cuit") or ""
-    if cuit and len(cuit) != 11:
-        raise Error("El CUIT tiene que tener 11 números.")
+    # uno o varios CUIT separados por coma (el primero es el principal)
+    cuits = [re.sub(r"\D", "", x) for x in re.split(r"[,;/\s]+(?=\d)", str(datos.get("cuit") or "").strip()) if re.sub(r"\D", "", x)]
+    if not cuits and datos.get("nro_proveedor"):
+        cuits = [c for c in [(proveedor(datos.get("nro_proveedor")) or {}).get("cuit")] if c]
+    malos = [x for x in cuits if len(x) != 11]
+    if malos:
+        raise Error(f"Cada CUIT tiene que tener 11 números (revisá {malos[0]}); si son varios, separalos con coma.")
+    cuit = ", ".join(dict.fromkeys(cuits))
     campos = {"nombre": nombre, "nro_proveedor": re.sub(r"\D", "", str(datos.get("nro_proveedor") or "").split(".")[0]) or None,
               "cuit": cuit or None,
               "cuota_dia": max(0, min(500, int(float(datos.get("cuota_dia") or 0)))),
@@ -170,11 +173,29 @@ def proveedor(nro):
     return dict(r) if r else None
 
 
+def cuits_transporte(t):
+    """Los CUIT del transporte (cargados separados por coma; el primero es el principal) + el del maestro de proveedores."""
+    cs = [re.sub(r"\D", "", x) for x in re.split(r"[,;/\s]+", str((t or {}).get("cuit") or "")) if len(re.sub(r"\D", "", x)) == 11]
+    if t and t.get("nro_proveedor"):
+        m = (proveedor(t["nro_proveedor"]) or {}).get("cuit")
+        if m and m not in cs:
+            cs.append(m)
+    return cs
+
+
 def cuit_transporte(t):
-    cuit = re.sub(r"\D", "", str((t or {}).get("cuit") or ""))
-    if not cuit and t and t.get("nro_proveedor"):
-        cuit = (proveedor(t["nro_proveedor"]) or {}).get("cuit") or ""
-    return cuit
+    """El CUIT principal (el primero)."""
+    cs = cuits_transporte(t)
+    return cs[0] if cs else ""
+
+
+def _mezcla(tipo, clave, cuit_gcg, t):
+    """La unidad / chofer es del transporte pero en GCG figura con otro de sus CUIT (no el principal): se acepta, con aviso."""
+    principal = cuit_transporte(t)
+    que = f"La unidad {clave}" if tipo == "unidad" else f"El chofer DNI {clave}"
+    return {"nivel": "aviso", "mezcla": True, "tipo": tipo, "clave": clave, "cuit_gcg": cuit_gcg, "cuit_principal": principal,
+            "texto": f"⚠ CUIT mezclados: {que} figura en GCG con el CUIT {cuit_gcg}, distinto del principal de tu transporte ({principal}). "
+                     "Se acepta, pero hay que alinearlo: avisale a tu analista."}
 
 
 def dueno_unidad(patente, t, en_vivo=True):
@@ -185,13 +206,15 @@ def dueno_unidad(patente, t, en_vivo=True):
     p = norm_patente(patente)
     if not t:
         return None
-    cuit_t = cuit_transporte(t)
-    if en_vivo and gcg_api.activo() and cuit_t:
+    cuits = cuits_transporte(t)
+    if en_vivo and gcg_api.activo() and cuits:
         r = gcg_api.consultar("unidad", p)
         con = (r.get("contratista") or {}) if r.get("ok") else {}
         if con.get("cuit"):
-            if con["cuit"] != cuit_t:          # al transporte no se le dice de quién es (eso lo ve el analista en Consulta)
+            if con["cuit"] not in cuits:       # al transporte no se le dice de quién es (eso lo ve el analista en Consulta)
                 return {"nivel": "bloqueo", "dueno": True, "texto": f"La unidad {p} no corresponde a tu transporte: solo podés poner disponibles tus unidades."}
+            if con["cuit"] != cuits[0]:        # es suya, pero con otro de sus CUIT
+                return _mezcla("unidad", p, con["cuit"], t)
             return None
     u = info_unidad(p)["unidad"]
     prov_t = re.sub(r"\D", "", str(t.get("nro_proveedor") or ""))
@@ -204,13 +227,15 @@ def dueno_chofer(dni, t, en_vivo=True):
     """¿El chofer es del transporte? Con GCG: el contratista del trabajador tiene que tener el CUIT del transporte."""
     from . import gcg_api
     d = norm_dni(dni)
-    cuit_t = cuit_transporte(t)
-    if not (d and t and cuit_t and en_vivo and gcg_api.activo()):
+    cuits = cuits_transporte(t)
+    if not (d and t and cuits and en_vivo and gcg_api.activo()):
         return None
     r = gcg_api.consultar("chofer", d)
     con = (r.get("contratista") or {}) if r.get("ok") else {}
-    if con.get("cuit") and con["cuit"] != cuit_t:
+    if con.get("cuit") and con["cuit"] not in cuits:
         return {"nivel": "bloqueo", "dueno": True, "texto": f"El chofer DNI {d} no corresponde a tu transporte: solo podés informar choferes tuyos."}
+    if con.get("cuit") and con["cuit"] != cuits[0]:
+        return _mezcla("chofer", d, con["cuit"], t)
     return None
 
 
@@ -540,6 +565,12 @@ def registrar_movimiento(t, b, informante="link"):
                     patente=" + ".join(patentes), tipo=tipo, pallets=pallets or None, chofer_dni=dni, eta=eta,
                     bloqueado=fila["bloqueo_motivo"] or None, comentario=fila["comentario"] or None)
     webhooks.enviar("movimiento", {**fila, "alertas": al})
+    for a in al:                                 # CUIT mezclados: queda en la lista de desvíos + mail a los administradores
+        if a.get("mezcla"):
+            try:
+                desvio_cuit(t, a, quien, rol)
+            except Exception as e:                # noqa: BLE001 — nunca frena la carga
+                print(f"[cuit] {e}", flush=True)
     if bloq:
         webhooks.enviar("alerta_bloqueo", {"transporte": t["nombre"], "patente": patente, "patentes": patentes, "chofer_dni": dni,
                                            "motivos": bloq, "movimiento_id": fila["id"]})
@@ -1179,14 +1210,72 @@ def jrt_maestro(transporte_id):
         r = None
         if t.get("nro_proveedor"):
             r = c.execute("SELECT jrt FROM proveedores WHERE nro=?", (re.sub(r"\D", "", str(t["nro_proveedor"])),)).fetchone()
-        if (not r or not r["jrt"]) and t.get("cuit"):
-            r = c.execute("SELECT jrt FROM proveedores WHERE cuit=? AND jrt IS NOT NULL", (t["cuit"],)).fetchone()
+        if (not r or not r["jrt"]) and cuit_transporte(t):
+            r = c.execute("SELECT jrt FROM proveedores WHERE cuit=? AND jrt IS NOT NULL", (cuit_transporte(t),)).fetchone()
     return r["jrt"] if r and r["jrt"] else None
 
 
 def jrts_maestro():
     """{transporte_id: nombre del JRT del maestro}, para la pantalla de transportes."""
     with closing(db.con()) as c:
-        filas = c.execute("""SELECT t.id, COALESCE(p.jrt, (SELECT p2.jrt FROM proveedores p2 WHERE p2.cuit = t.cuit AND p2.jrt IS NOT NULL LIMIT 1)) AS jrt
+        filas = c.execute("""SELECT t.id, COALESCE(p.jrt, (SELECT p2.jrt FROM proveedores p2 WHERE p2.cuit IS NOT NULL AND instr(t.cuit, p2.cuit) > 0 AND p2.jrt IS NOT NULL LIMIT 1)) AS jrt
                              FROM transportes t LEFT JOIN proveedores p ON p.nro = t.nro_proveedor""").fetchall()
     return {r["id"]: r["jrt"] for r in filas if r["jrt"]}
+
+
+# ------------------------------------------------------------------ CUIT mezclados (2026-12-09)
+def desvio_cuit(t, a, quien="sistema", rol="transporte"):
+    """Anota el desvío (transporte, unidad/chofer, CUIT de GCG). La primera vez: Registro + mail a los administradores con
+    copia a los analistas del JRT del transporte, para alinear el CUIT. Las siguientes solo suman veces."""
+    ahora = db.ahora_iso()
+    with closing(db.con()) as c, c:
+        ya = c.execute("SELECT veces FROM cuit_desvios WHERE transporte_id=? AND tipo=? AND clave=? AND cuit_gcg=?",
+                       (t["id"], a["tipo"], a["clave"], a["cuit_gcg"])).fetchone()
+        if ya:
+            c.execute("""UPDATE cuit_desvios SET veces=veces+1, ultimo=?, resuelto=NULL, cuit_principal=?
+                         WHERE transporte_id=? AND tipo=? AND clave=? AND cuit_gcg=?""",
+                      (ahora, a["cuit_principal"], t["id"], a["tipo"], a["clave"], a["cuit_gcg"]))
+            return False
+        c.execute("""INSERT INTO cuit_desvios (transporte_id, tipo, clave, cuit_gcg, cuit_principal, transporte, primero, ultimo)
+                     VALUES (?,?,?,?,?,?,?,?)""", (t["id"], a["tipo"], a["clave"], a["cuit_gcg"], a["cuit_principal"], t["nombre"], ahora, ahora))
+    registro.anotar("cuit_mezclado", quien, rol, t, patente=a["clave"] if a["tipo"] == "unidad" else None,
+                    chofer_dni=a["clave"] if a["tipo"] == "chofer" else None, cuit_gcg=a["cuit_gcg"], cuit_principal=a["cuit_principal"])
+    from . import auth, mail
+    if not mail.config()["activo"]:
+        return True
+    para = mail.admins()
+    j = auth.jrt_por_nombre(jrt_maestro(t["id"]))
+    cc = auth.mails_de(auth.analistas_de(j["usuario"])) if j else []
+    if not para:
+        return True
+    e = mail.e
+    que = f"la unidad <b>{e(a['clave'])}</b>" if a["tipo"] == "unidad" else f"el chofer DNI <b>{e(a['clave'])}</b>"
+    html = f"""<div style="font-family:Arial,sans-serif;font-size:14px">
+<p><b>CUIT mezclados</b> en <b>{e(t['nombre'])}</b>: {que} figura en GCG con el CUIT <b>{e(a['cuit_gcg'])}</b>, distinto del principal
+del transporte (<b>{e(a['cuit_principal'])}</b>). Se aceptó porque los dos CUIT están cargados en el transporte, pero el sistema trabaja con
+un solo CUIT: hay que alinearlo (en GCG o en el maestro).</p>
+<p style="color:#666">CUIT cargados del transporte: {e(", ".join(cuits_transporte(t)))}. Se lo avisamos al transporte al cargar.
+La lista de desvíos está en Transportes y bases.</p></div>"""
+    texto = (f"CUIT mezclados en {t['nombre']}: {a['tipo']} {a['clave']} figura en GCG con el CUIT {a['cuit_gcg']}, distinto del principal "
+             f"({a['cuit_principal']}). Hay que alinearlo.")
+
+    def anotar(err):
+        with closing(db.con()) as c, c:
+            c.execute("UPDATE cuit_desvios SET mail=? WHERE transporte_id=? AND tipo=? AND clave=? AND cuit_gcg=?",
+                      ((err or "enviado a " + ", ".join(para))[:200], t["id"], a["tipo"], a["clave"], a["cuit_gcg"]))
+    mail.enviar_luego(para, f"CUIT mezclados: {t['nombre']} · {a['clave']} con CUIT {a['cuit_gcg']}", html, texto, al_terminar=anotar, cc=cc)
+    return True
+
+
+def desvios_cuit(abiertos=True):
+    with closing(db.con()) as c:
+        return [dict(r) for r in c.execute("SELECT * FROM cuit_desvios" + (" WHERE resuelto IS NULL" if abiertos else "")
+                                           + " ORDER BY ultimo DESC LIMIT 500")]
+
+
+def resolver_desvio_cuit(tid, tipo, clave, cuit_gcg, usuario):
+    with closing(db.con()) as c, c:
+        c.execute("UPDATE cuit_desvios SET resuelto=? WHERE transporte_id=? AND tipo=? AND clave=? AND cuit_gcg=?",
+                  (f"{db.ahora_iso()} {usuario}", tid, tipo, clave, cuit_gcg))
+    registro.anotar("cuit_alineado", usuario, "analista", (tid, None), patente=clave if tipo == "unidad" else None,
+                    chofer_dni=clave if tipo == "chofer" else None, cuit_gcg=cuit_gcg)
