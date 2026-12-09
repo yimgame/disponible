@@ -59,7 +59,7 @@ function tarjeta(f) {
   const abierta = ["pendiente", "solicitada"].includes(f.estado);
   const cuando = (x) => x ? x.slice(8, 10) + "/" + x.slice(5, 7) + " " + x.slice(11, 16) : "";
   return `<section class="card lib e-${esc(f.estado)} ${ID && String(f.id) === ID ? "foco" : ""}" data-id="${f.id}">
-    <div class="t"><h3>#${f.id} · ${esc(f.transporte || "")} · <span class="pat">${esc(f.patentes || "")}</span></h3>
+    <div class="t"><h3>#${f.id} · ${esc(f.transporte || "")} · <span class="pat">${esc(f.patentes || "")}</span>${f.jrt_maestro ? ` <span class="chip" title="JRT del transporte en el maestro de proveedores">JRT ${esc(f.jrt_maestro)}</span>` : ""}</h3>
       <span><span class="chip ${f.estado === "aprobada" || f.estado === "sin_bloqueo" ? "ok" : f.estado === "rechazada" ? "bad" : "warn"}">${esc(f.estado_txt)}</span>
       <span class="quien">puesta disponible ${cuando(f.creado)}</span></span></div>
     ${f.chofer_dni ? `<div>👤 ${esc(f.chofer_nombre || "")} <span class="quien">DNI ${esc(f.chofer_dni)}</span></div>` : ""}
@@ -96,7 +96,8 @@ $("lista").onclick = async (e) => {
   const b = e.target.closest("button"); if (!b) return;
   const card = b.closest(".lib"), f = FILAS.find((x) => String(x.id) === card.dataset.id);
   if (b.dataset.compartir === "mail") {
-    location.href = `mailto:${encodeURIComponent(JRT.join(","))}?${CC.length ? "cc=" + encodeURIComponent(CC.join(",")) + "&" : ""}subject=${encodeURIComponent("Solicitud de desbloqueo: " + f.patentes + " (" + f.transporte + ")")}&body=${encodeURIComponent(f.texto)}`;
+    const para = [...new Set([...(f.para || []), ...JRT])], cc = [...new Set([...(f.cc || []), ...CC])].filter((x) => !para.includes(x));
+    location.href = `mailto:${encodeURIComponent(para.join(","))}?${cc.length ? "cc=" + encodeURIComponent(cc.join(",")) + "&" : ""}subject=${encodeURIComponent("Solicitud de desbloqueo: " + f.patentes + " (" + f.transporte + ")")}&body=${encodeURIComponent(f.texto)}`;
   } else if (b.dataset.compartir === "wa") {
     window.open("https://wa.me/?text=" + encodeURIComponent(f.texto), "_blank", "noopener");
   } else if (b.dataset.compartir === "copiar") {

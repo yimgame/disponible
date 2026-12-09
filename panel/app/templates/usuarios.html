@@ -15,7 +15,8 @@
     {% for x in usuarios %}
       {% set yo = x.usuario == u.usuario %}
       <tr class="{{ '' if x.activo else 'apagado' }}">
-        <td>{{ x.usuario }}</td><td>{{ x.nombre or '' }}</td>
+        <td>{% if yo %}{{ x.usuario }}{% else %}<input form="f-{{ loop.index }}" name="usuario_nuevo" value="{{ x.usuario }}" size="10" maxlength="40" title="Usuario con el que entra (si lo cambiás, entra con el nuevo; la contraseña sigue igual)">{% endif %}</td>
+        <td><input form="f-{{ loop.index }}" name="nombre" value="{{ x.nombre or '' }}" size="16" maxlength="80" title="Nombre visible (el de los JRT tiene que coincidir con la columna JRT del maestro de proveedores)"></td>
         <td><input form="f-{{ loop.index }}" name="mail" type="email" value="{{ x.mail or '' }}" placeholder="nombre@empresa.com" size="24"></td>
         <td>{% if not yo %}<select form="f-{{ loop.index }}" name="rol">{% for k, v in roles.items() %}<option value="{{ k }}" {{ 'selected' if (x.rol or 'analista') == k }}>{{ v }}</option>{% endfor %}</select>
             {% else %}{{ roles[x.rol] if x.rol in roles else 'Administrador' }}{% endif %}</td>
@@ -31,13 +32,15 @@
             <button name="accion" value="blanquear" class="chico">Nueva contraseña</button>
             {% if x.activo %}<button name="accion" value="desactivar" class="chico">Desactivar</button>
             {% else %}<button name="accion" value="activar" class="chico">Activar</button>{% endif %}
+            <button name="accion" value="borrar" class="chico mal" onclick="return confirm('¿Borrar el usuario {{ x.usuario }}? No se puede deshacer (lo que hizo sigue en el Registro). Si solo no tiene que entrar más, usá Desactivar.')">🗑 Borrar</button>
           </form>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
-  <p class="suave">Mails de Liberaciones: van <b>al JRT</b> con <b>copia a sus analistas</b> (el JRT de cada analista se elige acá).
-    Si un analista pide la liberación, va a <b>su</b> JRT con copia a él y a sus compañeros (los analistas de ese JRT).
+  <p class="suave">Mails de Liberaciones: van al <b>JRT del transporte</b> según la columna JRT del <b>maestro de proveedores</b>
+    (el <b>nombre</b> del usuario JRT tiene que ser igual al del maestro, ej. «Javier Perret») y, si la pide un analista, también a <b>su</b> JRT
+    (se elige acá), con copia a los analistas de esos JRT. Si el transporte no tiene JRT en el maestro, a todos los JRT.
     Los <b>administradores</b> con mail van en copia de <b>todos</b> los mails. Cambiá el rol a JRT primero y después asignáselo a los analistas.</p>
   </div>
 </div>

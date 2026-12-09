@@ -8,13 +8,13 @@
 {% if error %}<p class="error">{{ error }}</p>{% endif %}
 <section class="card">
   <div class="tabla"><table>
-    <thead><tr><th>Transporte</th><th>Nº proveedor</th><th title="Para controlar que solo carguen sus unidades (contratista en GCG)">CUIT</th><th class="n">Cuota/día</th><th>Celular</th><th>Mail</th><th title="Transporte o empresa de custodia (acompaña al camión)">Tipo</th><th>Estado</th><th>Link</th>{% if gestion %}<th></th>{% endif %}</tr></thead>
+    <thead><tr><th>Transporte</th><th>Nº proveedor</th><th title="JRT del transporte según el maestro de proveedores: le llegan las liberaciones">JRT</th><th title="Para controlar que solo carguen sus unidades (contratista en GCG)">CUIT</th><th class="n">Cuota/día</th><th>Celular</th><th>Mail</th><th title="Transporte o empresa de custodia (acompaña al camión)">Tipo</th><th>Estado</th><th>Link</th>{% if gestion %}<th></th>{% endif %}</tr></thead>
     <tbody>
     {% for t in transportes %}
       <tr class="{{ '' if t.activo else 'apagado' }}">
         {% if gestion %}
         <td><input form="t{{ t.id }}" name="nombre" value="{{ t.nombre }}" maxlength="80"></td>
-        <td><input form="t{{ t.id }}" name="nro_proveedor" value="{{ t.nro_proveedor or '' }}" size="8"></td>
+        <td><input form="t{{ t.id }}" name="nro_proveedor" value="{{ t.nro_proveedor or '' }}" size="8"></td><td class="suave">{{ jrt_maestro.get(t.id, '') }}</td>
         <td><input form="t{{ t.id }}" name="cuit" value="{{ t.cuit or '' }}" size="12" inputmode="numeric" placeholder="30-12345678-9"></td>
         <td><input form="t{{ t.id }}" name="cuota_dia" type="number" min="0" max="500" value="{{ t.cuota_dia }}" style="width:5rem"></td>
         <td><input form="t{{ t.id }}" name="telefono" value="{{ t.telefono or '' }}" size="13"></td>
@@ -22,7 +22,7 @@
         <td><select form="t{{ t.id }}" name="tipo"><option value="transporte" {{ 'selected' if (t.tipo or 'transporte') == 'transporte' }}>Transporte</option><option value="custodia" {{ 'selected' if t.tipo == 'custodia' }}>🛡 Custodia</option></select></td>
         <td><select form="t{{ t.id }}" name="activo"><option value="1" {{ 'selected' if t.activo }}>Activo</option><option value="0" {{ 'selected' if not t.activo }}>De baja</option></select></td>
         {% else %}
-        <td>{{ t.nombre }}</td><td>{{ t.nro_proveedor or '' }}</td><td>{{ t.cuit or '' }}</td><td class="n">{{ t.cuota_dia }}</td><td>{{ t.telefono or '' }}</td><td>{{ t.mail or '' }}</td><td>{{ '🛡 Custodia' if t.tipo == 'custodia' else 'Transporte' }}</td><td>{{ 'Activo' if t.activo else 'De baja' }}</td>
+        <td>{{ t.nombre }}</td><td>{{ t.nro_proveedor or '' }}</td><td>{{ jrt_maestro.get(t.id, '') }}</td><td>{{ t.cuit or '' }}</td><td class="n">{{ t.cuota_dia }}</td><td>{{ t.telefono or '' }}</td><td>{{ t.mail or '' }}</td><td>{{ '🛡 Custodia' if t.tipo == 'custodia' else 'Transporte' }}</td><td>{{ 'Activo' if t.activo else 'De baja' }}</td>
         {% endif %}
         <td><div class="acc"><button type="button" data-copiar="/cargar?t={{ t.token }}">Copiar link</button>
           <a href="/cargar?t={{ t.token }}" target="_blank" rel="noopener">Abrir ↗</a></div></td>

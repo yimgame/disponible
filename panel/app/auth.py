@@ -258,6 +258,23 @@ def mails_de(usuarios):
     return salida
 
 
+def _norm_nombre(s):
+    import unicodedata
+    s = unicodedata.normalize("NFKD", str(s or "")).encode("ascii", "ignore").decode().lower()
+    return " ".join(re.sub(r"[^a-z0-9 ]", " ", s).split())
+
+
+def jrt_por_nombre(nombre):
+    """El usuario JRT cuyo nombre (o usuario) coincide con el JRT del maestro («Javier Perret» = «javier perret»)."""
+    n = _norm_nombre(nombre)
+    if not n:
+        return None
+    for j in jrts():
+        if n in (_norm_nombre(j["nombre"]), _norm_nombre(j["usuario"])):
+            return j
+    return None
+
+
 def jrts():
     """Usuarios JRT activos: [{usuario, nombre, mail}]."""
     with closing(con()) as c:
@@ -282,6 +299,54 @@ def blanquear(usuario):
         c.execute("UPDATE usuarios SET clave_hash=?, cambiar_clave=1 WHERE usuario=?", (ph.hash(clave), usuario))
         c.execute("DELETE FROM sesiones WHERE usuario=?", (usuario,))
     return clave
+
+
+def _otras_tablas(sql, args):
+    """bases.jrt vive en la base del disponible (puede ser otro archivo que la de usuarios)."""
+    from . import db
+    try:
+        with closing(db.con()) as c, c:
+            c.execute(sql, args)
+    except Exception as e:                        # noqa: BLE001 — base vieja sin la columna
+        print(f"[auth] {e}", flush=True)
+
+
+def renombrar(usuario, nuevo=None, nombre=None):
+    """Cambia el nombre visible y, si viene, el usuario (login). Arrastra las referencias (JRT de analistas, suplentes, bases)."""
+    nuevo = (nuevo or "").strip().lower() or usuario
+    with closing(con()) as c, c:
+        if not c.execute("SELECT 1 FROM usuarios WHERE usuario=?", (usuario,)).fetchone():
+            raise ValueError("No existe ese usuario.")
+        if nombre is not None:
+            c.execute("UPDATE usuarios SET nombre=? WHERE usuario=?", ((nombre or "").strip()[:80], usuario))
+        if nuevo != usuario:
+            if not nuevo.replace(".", "").replace("_", "").isalnum() or len(nuevo) < 3:
+                raise ValueError("El usuario tiene que tener 3 o más letras/números (se permiten . y _).")
+            if c.execute("SELECT 1 FROM usuarios WHERE usuario=?", (nuevo,)).fetchone():
+                raise ValueError(f"Ya existe el usuario «{nuevo}».")
+            c.execute("UPDATE usuarios SET usuario=? WHERE usuario=?", (nuevo, usuario))
+            c.execute("UPDATE sesiones SET usuario=? WHERE usuario=?", (nuevo, usuario))
+            c.execute("UPDATE usuarios SET jrt=? WHERE jrt=?", (nuevo, usuario))
+            c.execute("UPDATE usuarios SET suplente=? WHERE suplente=?", (nuevo, usuario))
+    if nuevo != usuario:
+        _otras_tablas("UPDATE bases SET jrt=? WHERE jrt=?", (nuevo, usuario))
+    return nuevo
+
+
+def borrar(usuario):
+    """Borra el usuario (lo que hizo sigue en el Registro con su nombre). No deja borrar al último administrador."""
+    with closing(con()) as c, c:
+        x = c.execute("SELECT rol FROM usuarios WHERE usuario=?", (usuario,)).fetchone()
+        if not x:
+            raise ValueError("No existe ese usuario.")
+        if x["rol"] == "admin" and c.execute("SELECT COUNT(*) FROM usuarios WHERE rol='admin' AND activo=1 AND usuario<>?",
+                                            (usuario,)).fetchone()[0] == 0:
+            raise ValueError("Es el único administrador: no se puede borrar.")
+        c.execute("DELETE FROM sesiones WHERE usuario=?", (usuario,))
+        c.execute("UPDATE usuarios SET jrt=NULL WHERE jrt=?", (usuario,))
+        c.execute("UPDATE usuarios SET suplente=NULL, suplente_desde=NULL, suplente_hasta=NULL WHERE suplente=?", (usuario,))
+        c.execute("DELETE FROM usuarios WHERE usuario=?", (usuario,))
+    _otras_tablas("UPDATE bases SET jrt=NULL WHERE jrt=?", (usuario,))
 
 
 def activar(usuario, activo):

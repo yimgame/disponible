@@ -12,7 +12,7 @@ Pendiente: mandar la aprobación a la app de bloqueos por API (token) para regis
 import json
 from contextlib import closing
 
-from . import auth, db, mail, registro
+from . import auth, db, logica, mail, registro
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS liberaciones (
@@ -137,15 +137,20 @@ def html_mail(r, intro, intro_html=None):
 </div>"""
 
 
-def destinos(usuario=None):
+def destinos(usuario=None, transporte_id=None):
     """(para, cc) de los avisos. Con usuario (un analista que solicita): su JRT, con copia a los analistas de ese JRT
     (él incluido). Sin usuario (detección automática): todos los JRT, con copia a sus analistas. Siempre se suman los
     mails extra de ⚙ → ✉ Mail. Si alguno está de vacaciones (Mi cuenta → quién me cubre), le llega también al que lo cubre."""
+    # A quién: el JRT del transporte según el maestro de proveedores (columna JRT) y el JRT del analista que la pide.
+    # Si no se sabe ninguno (transporte sin JRT en el maestro y sin analista), a todos los JRT.
     yo = auth.datos(usuario) if usuario else None
+    quienes = set()
+    j_maestro = auth.jrt_por_nombre(logica.jrt_maestro(transporte_id)) if transporte_id else None
+    if j_maestro:
+        quienes.add(j_maestro["usuario"])
     if yo and yo.get("rol") == "analista" and yo.get("jrt"):
-        jefes = [j for j in auth.jrts() if j["usuario"] == yo["jrt"]]
-    else:
-        jefes = auth.jrts()
+        quienes.add(yo["jrt"])
+    jefes = [j for j in auth.jrts() if j["usuario"] in quienes] or auth.jrts()
     para = auth.mails_de(jefes) + mail.jrt()
     cc = auth.mails_de([a for j in jefes for a in auth.analistas_de(j["usuario"])])
     if yo:
@@ -157,7 +162,7 @@ def destinos(usuario=None):
 
 
 def _avisar_jrt(r, intro, asunto, usuario=None):
-    para, cc = destinos(usuario)
+    para, cc = destinos(usuario, r.get("transporte_id"))
     if not para or not mail.config()["activo"]:
         return "sin mail configurado" if not mail.config()["activo"] else "sin mail del JRT"
 

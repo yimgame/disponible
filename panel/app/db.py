@@ -66,6 +66,7 @@ COLUMNAS_NUEVAS = {"transportes": ["cuit TEXT", "tipo TEXT NOT NULL DEFAULT 'tra
                                    "patente2 TEXT", "patente3 TEXT", "configuracion TEXT"],
                    "gcg": ["pais TEXT", "situacion TEXT"],
                    "bases": ["jrt TEXT"],
+                   "proveedores": ["jrt TEXT"],
                    "documentos_criticos": ["aplica_a TEXT NOT NULL DEFAULT 'chofer'"]}
 
 # Documentos críticos (mismo criterio que la app de bloqueos): si uno está vencido el chofer queda en ROJO.

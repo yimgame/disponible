@@ -871,7 +871,7 @@ def importar_gcg(filas, simular=True):
 def importar_proveedores(filas, simular=True):
     """Maestro de proveedores: NRO DE PROVEEDOR, RAZON SOCIAL, CUIT (+ estado, tipo de servicio, mail, teléfono, provincia).
     Completa el CUIT de los transportes que tienen el nº de proveedor y no tenían CUIT."""
-    r = {"proveedores": 0, "con_cuit": 0, "invalidas": 0, "transportes_cuit": 0}
+    r = {"proveedores": 0, "con_cuit": 0, "invalidas": 0, "transportes_cuit": 0, "con_jrt": 0, "jrts": [], "jrts_sin_usuario": []}
     ahora = db.ahora_iso()
     filas_ok = {}
     for f in filas:
@@ -883,9 +883,15 @@ def importar_proveedores(filas, simular=True):
         filas_ok[nro] = {"nro": nro, "razon_social": _txt(f.get("razon_social"), 120) or None, "cuit": cuit if len(cuit) == 11 else None,
                          "estado": _txt(f.get("estado"), 40) or None, "tipo_servicio": _txt(f.get("tipo_servicio"), 60) or None,
                          "mail": _txt(f.get("mail"), 200) or None, "telefono": _txt(f.get("telefono"), 60) or None,
-                         "provincia": _txt(f.get("provincia"), 60) or None, "actualizado": ahora}
+                         "provincia": _txt(f.get("provincia"), 60) or None, "jrt": _txt(f.get("jrt"), 80) or None, "actualizado": ahora}
     r["proveedores"] = len(filas_ok)
     r["con_cuit"] = sum(1 for x in filas_ok.values() if x["cuit"])
+    r["con_jrt"] = sum(1 for x in filas_ok.values() if x["jrt"])
+    from . import auth
+    nombres = sorted({x["jrt"] for x in filas_ok.values() if x["jrt"]})
+    r["jrts"] = [{"nombre": n, "proveedores": sum(1 for x in filas_ok.values() if x["jrt"] == n),
+                  "usuario": (auth.jrt_por_nombre(n) or {}).get("usuario")} for n in nombres]
+    r["jrts_sin_usuario"] = [x["nombre"] for x in r["jrts"] if not x["usuario"]]
     with closing(db.con()) as c, c:
         tts = [dict(t) for t in c.execute("SELECT id, nro_proveedor, cuit FROM transportes")]
         r["transportes_cuit"] = sum(1 for t in tts if not t["cuit"] and (filas_ok.get(t["nro_proveedor"] or "") or {}).get("cuit"))
@@ -1158,3 +1164,25 @@ def jrt_de_base(base):
     with closing(db.con()) as c:
         r = c.execute("SELECT jrt FROM bases WHERE nombre=? COLLATE NOCASE", (base or "",)).fetchone()
     return r["jrt"] if r and r["jrt"] else None
+
+
+def jrt_maestro(transporte_id):
+    """Nombre del JRT del transporte según el maestro de proveedores (por nº de proveedor, o por CUIT) o None."""
+    t = transporte(transporte_id) if transporte_id else None
+    if not t:
+        return None
+    with closing(db.con()) as c:
+        r = None
+        if t.get("nro_proveedor"):
+            r = c.execute("SELECT jrt FROM proveedores WHERE nro=?", (re.sub(r"\D", "", str(t["nro_proveedor"])),)).fetchone()
+        if (not r or not r["jrt"]) and t.get("cuit"):
+            r = c.execute("SELECT jrt FROM proveedores WHERE cuit=? AND jrt IS NOT NULL", (t["cuit"],)).fetchone()
+    return r["jrt"] if r and r["jrt"] else None
+
+
+def jrts_maestro():
+    """{transporte_id: nombre del JRT del maestro}, para la pantalla de transportes."""
+    with closing(db.con()) as c:
+        filas = c.execute("""SELECT t.id, COALESCE(p.jrt, (SELECT p2.jrt FROM proveedores p2 WHERE p2.cuit = t.cuit AND p2.jrt IS NOT NULL LIMIT 1)) AS jrt
+                             FROM transportes t LEFT JOIN proveedores p ON p.nro = t.nro_proveedor""").fetchall()
+    return {r["id"]: r["jrt"] for r in filas if r["jrt"]}

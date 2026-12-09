@@ -39,7 +39,8 @@
 
 <section class="card imp" data-tipo="proveedores">
   <h2>4 · Maestro de proveedores</h2>
-  <p class="suave">NRO DE PROVEEDOR, RAZON SOCIAL y CUIT (y si vienen: estado, tipo de servicio, mail, teléfono, provincia). Con esto se sabe de
+  <p class="suave">NRO DE PROVEEDOR, RAZON SOCIAL, CUIT y <b>JRT</b> (y si vienen: estado, tipo de servicio, mail, teléfono, provincia). El <b>JRT</b> de cada
+    proveedor es a quien le llegan las solicitudes de liberación de ese transporte: tiene que haber un usuario con rol JRT con el mismo nombre (⚙ → Usuarios). Con esto se sabe de
     <b>quién es cada unidad</b> (por el nº de proveedor del maestro de unidades o de los bloqueados de JDE) y se completa solo el <b>CUIT</b> de los
     transportes, que se usa para controlar en GCG que cada uno ponga disponibles solo sus unidades.</p>
   <div class="filtros"><label>Archivo (.xlsx, .csv) <input type="file" accept=".xlsx,.xls,.csv"></label>
@@ -81,7 +82,7 @@ const DEF = {
     motivo: ["descripciondebloqueo", "motivo", "observacion", "observaciones", "comentario", "detalle", "causa"] } },
   proveedores: { clave: ["nrodeproveedor", "nroproveedor"], campos: { nro: ["nrodeproveedor", "nroproveedor", "proveedor"], razon_social: ["razonsocial"],
     cuit: ["cuit"], estado: ["estadoactual", "estado"], tipo_servicio: ["tiposervicioarcor", "tipodeservicio", "tiposervicio"], mail: ["mail", "email"],
-    telefono: ["telefono"], provincia: ["provincia"] } },
+    telefono: ["telefono"], provincia: ["provincia"], jrt: ["jrt"] } },
 };
 const GCG_FIJAS = ["tipo", "id", "nombredominio", "cuitcuil", "dni", "genero", "pais", "cliente", "locaciones", "tipodecontratista", "estado", "vencimiento",
   "responsable", "situacion", "contratista", "subcontratista", "matrizdedocumentos", "nivelderiesgo", "ordenesdecompra", "condiciontrabajador"];
@@ -123,7 +124,8 @@ const TXT = {
   bloqueados: (d) => `<b>${d.unidades}</b> unidades y <b>${d.choferes}</b> choferes bloqueados` + (d.desactivados ? ` · reemplaza ${d.desactivados} de la lista anterior` : "") + (d.invalidas ? ` · ${d.invalidas} filas sin patente ni DNI` : "")
     + (d.duenos ? ` · dueño (nº de proveedor) de <b>${d.duenos}</b> unidades para controlar que cada transporte cargue solo las suyas` : ""),
   proveedores: (d) => `<b>${d.proveedores}</b> proveedores · ${d.con_cuit} con CUIT` + (d.transportes_cuit ? ` · se completa el CUIT de <b>${d.transportes_cuit}</b> transporte(s)` : "")
-    + (d.invalidas ? ` · ${d.invalidas} filas sin nº de proveedor` : ""),
+    + (d.invalidas ? ` · ${d.invalidas} filas sin nº de proveedor` : "")
+    + (d.jrts && d.jrts.length ? `<br>JRT (a quién le llegan las liberaciones de cada transporte): ` + d.jrts.map((j) => `${esc(j.nombre)} (${j.proveedores}) ${j.usuario ? "✔ usuario " + esc(j.usuario) : '<b style="color:var(--bad)">✖ sin usuario JRT con ese nombre</b>'}`).join(" · ") : ""),
 };
 document.querySelectorAll(".imp").forEach((sec) => {
   const tipo = sec.dataset.tipo, $ = (s) => sec.querySelector(s);

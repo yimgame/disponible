@@ -27,7 +27,7 @@ ACCIONES = {
     "reasigno_unidad": "Reasignó la carga a otra unidad", "edito_chofer": "Editó datos del chofer (celular)",
     "reconsulto_gcg": "Volvió a consultar GCG", "solicito_desbloqueo": "Solicitó el desbloqueo",
     "aprobo_desbloqueo": "Aprobó el desbloqueo (JRT)", "rechazo_desbloqueo": "Rechazó el desbloqueo (JRT)",
-    "mando_mail_transporte": "Mandó el crono por mail al transporte", "cambio_suplente": "Cambió quién lo cubre en vacaciones", "incidencia": "Informó una incidencia de la carga", "importo_custodias": "Cargó custodias del exporte de JD",
+    "mando_mail_transporte": "Mandó el crono por mail al transporte", "cambio_suplente": "Cambió quién lo cubre en vacaciones", "edito_usuario": "Editó un usuario", "borro_usuario": "Borró un usuario", "incidencia": "Informó una incidencia de la carga", "importo_custodias": "Cargó custodias del exporte de JD",
     "envio_historico": "Mandó cargas al Histórico", "volvio_del_historico": "Volvió una carga del Histórico al crono",
     "asigno_custodia": "Asignó empresa de custodia", "mando_mail_custodia": "Mandó cargas a la empresa de custodia", "agrego_bloqueo": "Agregó un bloqueo manual", "quito_bloqueo": "Quitó un bloqueo manual",
     "facturada": "Marcó facturada", "no_facturada": "Quitó facturada", "edito_carga": "Editó la carga",

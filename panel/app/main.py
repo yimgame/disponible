@@ -183,7 +183,7 @@ def usuarios(req: Request):
 
 @app.post(PREFIJO + "/usuarios", response_class=HTMLResponse)
 def usuarios_post(req: Request, accion: str = Form(...), usuario: str = Form(""), nombre: str = Form(""),
-                  rol: str = Form("analista"), mail: str = Form(""), jrt: str = Form("")):
+                  rol: str = Form("analista"), mail: str = Form(""), jrt: str = Form(""), usuario_nuevo: str = Form("")):
     _mismo_origen(req)
     u = _requiere(req, "usuarios")
     nuevo, error = None, None
@@ -192,9 +192,14 @@ def usuarios_post(req: Request, accion: str = Form(...), usuario: str = Form("")
             nuevo = (usuario.strip().lower(), auth.crear(usuario, nombre, rol))
             auth.guardar_datos(nuevo[0], mail, jrt)
         elif accion == "datos":                       # mail (también el propio) y, para analistas, rol y JRT
-            if usuario != u["usuario"] and rol and rol != (auth.datos(usuario) or {}).get("rol"):
-                auth.cambiar_rol(usuario, rol)
-            auth.guardar_datos(usuario, mail, jrt)
+            antes = (auth.datos(usuario) or {}).get("nombre")
+            nuevo_u = auth.renombrar(usuario, usuario_nuevo if usuario != u["usuario"] else None, nombre)   # primero: si falla, no cambia nada
+            if usuario != u["usuario"] and rol and rol != (auth.datos(nuevo_u) or {}).get("rol"):
+                auth.cambiar_rol(nuevo_u, rol)
+            auth.guardar_datos(nuevo_u, mail, jrt)
+            if nuevo_u != usuario or (nombre or "").strip() != (antes or ""):
+                registro.anotar("edito_usuario", u["usuario"], u["rol"], None, usuario=usuario,
+                                usuario_nuevo=nuevo_u if nuevo_u != usuario else None, nombre=nombre.strip() or None)
         elif usuario == u["usuario"]:
             error = "No podés modificar tu propio usuario desde acá (usá Mi cuenta)."
         elif accion == "rol":
@@ -203,6 +208,9 @@ def usuarios_post(req: Request, accion: str = Form(...), usuario: str = Form("")
             nuevo = (usuario, auth.blanquear(usuario))
         elif accion in ("activar", "desactivar"):
             auth.activar(usuario, accion == "activar")
+        elif accion == "borrar":
+            auth.borrar(usuario)
+            registro.anotar("borro_usuario", u["usuario"], u["rol"], None, usuario=usuario)
     except ValueError as e:
         error = str(e)
     return _usuarios_pagina(req, u, nuevo, error)
@@ -362,7 +370,7 @@ def transportes_pagina(req: Request, msg: str = "", error: str = ""):
     u = _requiere(req)
     return plantillas.TemplateResponse(req, "transportes.html", {
         "u": u, "transportes": logica.transportes(), "maestro": logica.transportistas_del_maestro(),
-        "bases": logica.bases(), "jrts": auth.jrts(), "msg": msg, "error": error})
+        "bases": logica.bases(), "jrts": auth.jrts(), "jrt_maestro": logica.jrts_maestro(), "msg": msg, "error": error})
 
 
 @app.post(PREFIJO + "/transportes")
@@ -868,6 +876,8 @@ def api_liberaciones(req: Request, estado: str = "abiertas", desde: str = "", ha
         filas, cuenta = r["filas"], r["cuenta"]
     for x in filas:
         x["texto"] = liberaciones.texto(x)
+        x["jrt_maestro"] = logica.jrt_maestro(x.get("transporte_id"))
+        x["para"], x["cc"] = liberaciones.destinos(None, x.get("transporte_id"))
     return {"ok": True, "filas": filas, "cuenta": cuenta}
 
 
