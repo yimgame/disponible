@@ -953,3 +953,45 @@ def mover_fecha(ids, fecha, usuario):
             registro.anotar("cambio_fecha_carga", usuario, "analista", (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
                             antes=f["fecha_p"] or None, ahora=dmy)
     return len(filas)
+
+
+def reprogramar(ids, datos, usuario):
+    """«🗓 Reprogramar»: turno de entrega (FECHAT / HORAT) y programación / preparación (FECHAP / HORAP) de las marcadas.
+    Lo que viene vacío no se toca. Queda en el Registro el antes y el después de cada carga."""
+    ids = [int(i) for i in ids][:500]
+    if not ids:
+        raise logica.Error("Marcá las cargas.")
+    cambios = {}
+    for k in ("fecha_t", "fecha_p"):
+        v = str((datos or {}).get(k) or "").strip()
+        if v:
+            iso = _fecha_iso(v)
+            if not iso:
+                raise logica.Error("Revisá las fechas.")
+            cambios[k] = f"{iso[8:10]}/{iso[5:7]}/{iso[:4]}"
+            if k == "fecha_p":
+                cambios["fecha_p_iso"] = iso
+    hp = str((datos or {}).get("hora_p") or "").strip()
+    if hp:
+        m = re.fullmatch(r"(\d{1,2})[:.]?(\d{2})", hp)
+        if not m or int(m.group(1)) > 23 or int(m.group(2)) > 59:
+            raise logica.Error("Revisá la hora de programación (ej. 14:00).")
+        cambios["hora_p"] = f"{int(m.group(1)):02d}{m.group(2)}"       # mismo formato que la planilla (1400)
+    ht = logica._txt((datos or {}).get("hora_t"), 200)
+    if ht:
+        cambios["hora_t"] = ht
+    if not cambios:
+        raise logica.Error("No cambiaste nada.")
+    ahora = db.ahora_iso()
+    with closing(db.con()) as c, c:
+        filas = [dict(r) for r in c.execute(f"SELECT * FROM crono WHERE id IN ({','.join('?' * len(ids))})", ids)]
+        for f in filas:
+            c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)}, actualizado=?, actualizado_por=? WHERE id=?",
+                      [*cambios.values(), ahora, usuario, f["id"]])
+    for f in filas:
+        antes = {k: f.get(k) for k in cambios if k != "fecha_p_iso" and f.get(k) != cambios[k]}
+        if antes:
+            registro.anotar("reprogramo_carga", usuario, "analista", (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
+                            antes="; ".join(f"{k}: {v or '—'}" for k, v in antes.items()),
+                            ahora="; ".join(f"{k}: {cambios[k]}" for k in antes))
+    return len(filas)

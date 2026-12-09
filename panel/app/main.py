@@ -649,6 +649,8 @@ async def api_crono_lote(req: Request, accion: str):
     try:
         if accion in ("facturada", "no_facturada"):
             return {"ok": True, "n": crono.marcar(b.get("ids") or [], accion == "facturada", u["usuario"])}
+        if accion == "reprogramar":                 # «🗓 Reprogramar»: turno de entrega y programación / preparación
+            return {"ok": True, "n": crono.reprogramar(b.get("ids") or [], b, u["usuario"])}
         if accion == "hoy":                         # «📅 Factura hoy»: fecha de carga = hoy
             return {"ok": True, "n": crono.mover_fecha(b.get("ids") or [], db.hoy(), u["usuario"])}
         if accion in ("planta", "no_planta"):       # unidad en planta (manual)

@@ -63,6 +63,7 @@
       <button type="button" data-lote="facturada">🟦 Marcar facturadas</button>
       <button type="button" data-lote="planta" title="Las unidades de las cargas marcadas están en planta">🏭 En planta</button>
       <button type="button" data-lote="hoy" title="Pone la fecha de carga (FECHAP) de las marcadas en hoy (para planillas con las fechas mal)">📅 Factura hoy</button>
+      <button type="button" data-lote="reprog" title="Cambiar el turno de entrega (FECHAT/HORAT) y la programación / preparación (FECHAP/HORAP) de las marcadas">🗓 Reprogramar</button>
       <button type="button" data-lote="historico" title="Las cargas ya despachadas salen del crono y pasan al Histórico (mismas columnas + base)">📦 Enviar a Histórico</button>
       <button type="button" id="b-custodia" title="Registrar con qué empresa de custodia salen las cargas marcadas">🛡 Custodia</button>
       <button type="button" id="b-copiar">📋 Copiar (para mail / Excel)</button>
@@ -122,6 +123,21 @@
     <p class="suave" id="i-previas" style="margin:.4rem 0 0"></p>
     <p class="suave" style="margin:.4rem 0 0">Se manda por mail a los <b>administradores</b> y queda en el Registro.</p>
     <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="i-ok" value="ok">✉ Enviar incidencia</button></div>
+  </form>
+</dialog>
+
+<dialog id="d-reprog" style="width:min(34rem,calc(100vw - 32px))">
+  <form method="dialog">
+    <h2 style="margin-top:0">🗓 Reprogramar <span id="rp-n"></span> carga(s)</h2>
+    <p class="suave" id="rp-cargas"></p>
+    <fieldset style="border:1px solid var(--line);border-radius:10px;padding:.6rem .8rem"><legend><b>Turno de entrega</b> (FECHAT / HORAT)</legend>
+      <div class="filtros"><label>Fecha <input type="date" id="rp-ft"></label>
+        <label style="flex:1 1 14rem">Horario <input id="rp-ht" placeholder="ej. 1°: - 07.00-14.00 -" style="width:100%"></label></div></fieldset>
+    <fieldset style="border:1px solid var(--line);border-radius:10px;padding:.6rem .8rem;margin-top:.6rem"><legend><b>Programación / preparación</b> (FECHAP / HORAP)</legend>
+      <div class="filtros"><label>Fecha <input type="date" id="rp-fp"></label><label>Hora <input type="time" id="rp-hp" step="300"></label></div>
+      <p class="suave" style="margin:.3rem 0 0">La FECHAP es la que cuenta para el objetivo de bultos del día.</p></fieldset>
+    <p class="suave">Lo que dejes vacío no se cambia. Queda en el Registro el antes y el después.</p>
+    <div class="acc"><button value="cancelar">Cancelar</button><button class="pri" id="rp-ok" value="ok">🗓 Reprogramar</button></div>
   </form>
 </dialog>
 
@@ -315,6 +331,8 @@ function etiquetasLote() {
   const bf = document.querySelector('[data-lote="facturada"]'), bp = document.querySelector('[data-lote="planta"]');
   if (bf) bf.textContent = todas("facturada") ? "⬜ Desmarcar facturadas" : "🟦 Marcar facturadas";
   if (bp) bp.textContent = todas("en_planta") ? "🏭 Sacar de planta" : "🏭 En planta";
+  const bh = document.querySelector('[data-lote="hoy"]');           // si las marcadas ya son de hoy, «Factura hoy» no tiene sentido
+  if (bh) bh.hidden = !!(m.length && m.every((f) => f.fecha_p_iso === HOY));
 }
 
 // ------------------------------------------------------------------ objetivo diario de bultos (facturación) de la base
@@ -369,6 +387,27 @@ $("t-crono").addEventListener("click", async (e) => {
   catch (er) { alert(er.message); b.disabled = false; }
 });
 
+// 🗓 Reprogramar: turno de entrega y programación / preparación de las marcadas (a los analistas les cambian todo)
+const isoDe = (dmy) => { const m = String(dmy || "").match(/(\d{1,2})\/(\d{1,2})\/(\d{2,4})/); if (!m) return "";
+  const y = m[3].length === 2 ? "20" + m[3] : m[3]; return `${y}-${m[2].padStart(2, "0")}-${m[1].padStart(2, "0")}`; };
+const horaDe = (h) => { const m = String(h || "").match(/^(\d{1,2})[:.]?(\d{2})$/); return m ? `${m[1].padStart(2, "0")}:${m[2]}` : ""; };
+function abrirReprogramar(filas) {
+  $("rp-n").textContent = filas.length;
+  $("rp-cargas").textContent = filas.map((f) => f.carga).join(", ");
+  const una = filas.length === 1 ? filas[0] : null;          // con una sola, se precarga lo que tiene
+  $("rp-ft").value = una ? isoDe(una.fecha_t) : ""; $("rp-ht").value = una ? (una.hora_t || "") : "";
+  $("rp-fp").value = una ? (una.fecha_p_iso || "") : ""; $("rp-hp").value = una ? horaDe(una.hora_p) : "";
+  $("d-reprog").showModal();
+}
+$("rp-ok").onclick = async (e) => {
+  e.preventDefault();
+  try {
+    const r = await api("/api/crono-lote/reprogramar", { ids: [...SEL], fecha_t: $("rp-ft").value, hora_t: $("rp-ht").value.trim(),
+                                                         fecha_p: $("rp-fp").value, hora_p: $("rp-hp").value });
+    $("d-reprog").close(); await ver(true); estado(`🗓 ${r.n} carga(s) reprogramadas`);
+  } catch (er) { alert(er.message); }
+};
+
 // Se actualiza solo cada 30 s (lo que cambian otros analistas, los transportes desde su link, las liberaciones),
 // salvo que estés escribiendo, con un diálogo o un filtro abierto, o con la pestaña oculta.
 function ocupado() {
@@ -387,12 +426,13 @@ $("sel-todo").onchange = (e) => { SEL = new Set(e.target.checked ? VISTA.map((f)
 document.querySelectorAll("[data-lote]").forEach((b) => b.onclick = async () => {
   if (!SEL.size) return alert("Marcá primero las cargas (casilla de la izquierda).");
   let a = b.dataset.lote;
+  if (a === "reprog") { if (!SEL.size) return alert("Marcá primero las cargas."); return abrirReprogramar(FILAS.filter((f) => SEL.has(f.id))); }
   const marcadas = FILAS.filter((f) => SEL.has(f.id));
   if (a === "facturada" && marcadas.length && marcadas.every((f) => f.facturada)) a = "no_facturada";   // toggle
   if (a === "planta" && marcadas.length && marcadas.every((f) => f.en_planta)) a = "no_planta";
   if (a === "hoy") {
     const otras = marcadas.filter((f) => f.fecha_p_iso !== HOY).length;
-    if (!otras) return alert("Las marcadas ya tienen fecha de carga de hoy.");
+    if (!otras) return alert("Las marcadas ya son de hoy. Para cambiarles turno u horario usá 🗓 Reprogramar.");
     if (!confirm(`¿Pasar ${otras} carga(s) a fecha de carga HOY (${HOY.split("-").reverse().join("/")})? Queda en el Registro con la fecha anterior.`)) return;
     try { const r = await api("/api/crono-lote/hoy", { ids: [...SEL] }); $("desde").value = $("desde").value > HOY ? HOY : $("desde").value;
           $("hasta").value = $("hasta").value < HOY ? HOY : $("hasta").value; await ver(); estado(`📅 ${r.n} carga(s) con fecha de carga de hoy`); }
