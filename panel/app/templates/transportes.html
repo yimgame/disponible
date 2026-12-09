@@ -47,9 +47,11 @@
   <p id="g-res" class="vacio"></p>
 </section>
 
-<section class="card">
+<section class="card" id="alta">
   <h2>Agregar transporte</h2>
+  <p class="aviso" id="alta-crono" hidden></p>
   <form method="post" class="filtros">
+    <input type="hidden" name="alias" id="n-alias">
     <label>Nombre <input name="nombre" required list="maestro" maxlength="80" autocomplete="off" id="n-nombre"></label>
     <datalist id="maestro">{% for m in maestro %}<option value="{{ m.nombre }}">prov. {{ m.nro_proveedor }}{% if m.cuit %} · CUIT {{ m.cuit }}{% endif %}{% if m.unidades %} · {{ m.unidades }} unidades{% endif %}{% if m.estado %} · {{ m.estado }}{% endif %}{% if m.ya %} · ya dado de alta{% endif %}</option>{% endfor %}</datalist>
     <datalist id="maestro-nro">{% for m in maestro %}<option value="{{ m.nro_proveedor }}">{{ m.nombre }}</option>{% endfor %}</datalist>
@@ -136,6 +138,15 @@ function completar(m, desde) {
   }
   document.getElementById("n-aviso").textContent = m.ya ? "⚠ Ese proveedor ya está dado de alta." :
     `✔ Completado con el maestro: prov. ${m.nro_proveedor}${m.cuit ? " · CUIT " + m.cuit : ""}${m.unidades ? " · " + m.unidades + " unidades" : ""}${m.estado ? " · " + m.estado : ""}${m.jrt ? " · JRT " + m.jrt : ""}${m.mail ? " · mail " + m.mail : ""}.`;
+}
+// Alta desde el Crono («＋ AGOSPAU alta»): nombre como viene en la planilla; pegás el nº de proveedor y se completa con el maestro.
+// Al guardar queda vinculado: las cargas de la planilla con ese nombre pasan a ser de este transporte.
+const altaDe = new URLSearchParams(location.search).get("alta");
+if (nn && altaDe) {
+  nn.value = altaDe; auto["n-nombre"] = altaDe; document.getElementById("n-alias").value = altaDe;
+  const av = document.getElementById("alta-crono"); av.hidden = false;
+  av.innerHTML = `Alta de <b>${altaDe.replace(/[&<>"]/g, "")}</b> (como figura en la planilla del crono): pegá el <b>Nº proveedor</b> y se completan nombre, CUIT, celular, JRT y mail del maestro. Al <b>Agregar</b> sus cargas quedan vinculadas y volvés al Crono.`;
+  document.getElementById("alta").scrollIntoView({ block: "center" }); setTimeout(() => document.getElementById("n-prov").focus(), 150);
 }
 if (nn) {
   nn.addEventListener("input", () => { const m = MAESTRO.find((x) => x.nombre === nn.value.trim()); if (m) completar(m, "n-nombre"); });

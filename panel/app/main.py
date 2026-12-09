@@ -396,7 +396,13 @@ async def transportes_post(req: Request):
         else:
             t = logica.guardar_transporte(f, _int(f.get("id")))
             msg = f"Transporte «{t['nombre']}» guardado."
+            if f.get("alias") and not _int(f.get("id")):       # alta desde el Crono: queda vinculado con el nombre de la planilla
+                r = crono.guardar_alias(f["alias"], t["id"])
+                aviso = "Alta de {}: «{}» vinculado ({} cargas)".format(t["nombre"], f["alias"], r["filas"])
+                return RedirectResponse(f"{PREFIJO}/crono?msg={quote(aviso)}", 303)
     except (logica.Error, ValueError) as e:
+        if f.get("alias"):
+            return RedirectResponse(f"{PREFIJO}/transportes?alta={quote(f['alias'])}&error={quote(str(e))}#alta", 303)
         return RedirectResponse(f"{PREFIJO}/transportes?error={quote(str(e))}", 303)
     return RedirectResponse(f"{PREFIJO}/transportes?msg={quote(msg)}", 303)
 
