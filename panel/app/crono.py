@@ -885,3 +885,41 @@ def en_planta(ids, si, usuario):
         registro.anotar("en_planta" if si else "salio_de_planta", usuario, "analista", (f["transporte_id"], f["transporte"]),
                         patente=f["tractor"] or None, carga=f["carga"], base=f["base"])
     return len(filas)
+
+
+def facturacion(desde, hasta, base=None):
+    """Facturación en bultos por día y por mes (últimos 12 meses hasta `hasta`), de una base o de todas.
+    facturado = cargas facturadas (crono) + las del Histórico; planificado = todas las cargas del día; objetivo = el del día
+    si se cambió, si no la estimación de la base (solo los días en que esa base tuvo cargas, así no suman fines de semana vacíos)."""
+    from datetime import date
+    h = date.fromisoformat(hasta)
+    m0 = date(h.year - (1 if h.month < 12 else 0), (h.month % 12) + 1, 1).isoformat()     # 1º del mes, 11 meses antes
+    d0 = min(desde, m0)
+    with closing(db.con()) as c:
+        bases = [base] if base else [r["nombre"] for r in c.execute("SELECT nombre FROM bases ORDER BY nombre COLLATE NOCASE")]
+    dias = {}
+    for b in bases:
+        r = bultos_por_dia(b, d0, hasta)
+        for f, x in r["dias"].items():
+            obj = x["objetivo"] if x.get("del_dia") else (r["defecto"] if x["cargas"] and r["defecto"] else None)
+            y = dias.setdefault(f, {"fecha": f, "facturado": 0, "planificado": 0, "objetivo": 0, "cargas": 0, "con_objetivo": False})
+            y["facturado"] += x["facturado"]; y["planificado"] += x["total"]; y["cargas"] += x["cargas"]
+            if obj:
+                y["objetivo"] += obj; y["con_objetivo"] = True
+    meses = {}
+    for f, y in dias.items():
+        if f < m0:
+            continue
+        m = meses.setdefault(f[:7], {"mes": f[:7], "facturado": 0, "planificado": 0, "objetivo": 0, "dias": 0, "dias_ok": 0})
+        m["facturado"] += y["facturado"]; m["planificado"] += y["planificado"]; m["objetivo"] += y["objetivo"]; m["dias"] += 1
+        if y["con_objetivo"] and y["facturado"] >= y["objetivo"]:
+            m["dias_ok"] += 1
+    serie = [y for f, y in sorted(dias.items()) if desde <= f <= hasta]
+    fac = sum(y["facturado"] for y in serie)
+    obj = sum(y["objetivo"] for y in serie)
+    return {"desde": desde, "hasta": hasta, "base": base, "dias": serie, "meses": [meses[k] for k in sorted(meses)],
+            "kpis": {"facturado": fac, "objetivo": obj, "planificado": sum(y["planificado"] for y in serie),
+                     "cumplimiento": round(100 * fac / obj) if obj else None, "falta": max(0, obj - fac) if obj else None,
+                     "dias": len(serie), "promedio": round(fac / len(serie)) if serie else 0,
+                     "dias_con_objetivo": sum(1 for y in serie if y["con_objetivo"]),
+                     "dias_ok": sum(1 for y in serie if y["con_objetivo"] and y["facturado"] >= y["objetivo"])}}

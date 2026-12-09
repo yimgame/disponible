@@ -24,6 +24,30 @@
 
 <p class="imprimir-solo" id="titulo-imp"></p>
 
+<section class="card" id="fact">
+  <div class="filtros" style="justify-content:space-between;align-items:center">
+    <h2 style="margin:0">🎯 Facturación en bultos</h2>
+    <label for="f-base">Base <select id="f-base"><option value="">Todas</option>{% for b in bases %}<option>{{ b }}</option>{% endfor %}</select></label>
+  </div>
+  <p class="suave">Facturado = cargas marcadas facturadas (y las pasadas al Histórico), por fecha de carga. Objetivo = estimación diaria de cada base
+    (Transportes y bases) o la que se cambió ese día en el Crono. Planificado = todas las cargas del crono de ese día.</p>
+  <section class="kpis" aria-label="Facturación">
+    <div class="kpi"><b id="f-fac">–</b><span>bultos facturados<br><small id="f-fac-d"></small></span></div>
+    <div class="kpi"><b id="f-obj">–</b><span>objetivo<br><small id="f-obj-d"></small></span></div>
+    <div class="kpi"><b id="f-cump">–</b><span>cumplimiento<br><small id="f-cump-d"></small></span></div>
+    <div class="kpi"><b id="f-prom">–</b><span>promedio diario facturado<br><small id="f-prom-d"></small></span></div>
+  </section>
+  <div class="grid2" style="margin-top:1rem">
+    <div><h3>Por día</h3><div class="graf"><canvas id="g-fdia" aria-label="Bultos facturados por día, con el objetivo y lo planificado"></canvas></div></div>
+    <div><h3>Por mes (últimos 12)</h3><div class="graf"><canvas id="g-fmes" aria-label="Bultos facturados por mes, con el objetivo"></canvas></div></div>
+  </div>
+  <details style="margin-top:.6rem"><summary>Ver en tabla</summary>
+    <div class="grid2">
+      <div class="tabla"><table><thead><tr><th>Mes</th><th class="n">Facturado</th><th class="n">Objetivo</th><th class="n">%</th><th class="n">Planificado</th><th class="n">Días ✔ / con carga</th></tr></thead><tbody id="t-fmes"></tbody></table></div>
+      <div class="tabla" style="max-height:22rem;overflow:auto"><table><thead><tr><th>Día</th><th class="n">Facturado</th><th class="n">Objetivo</th><th class="n">%</th><th class="n">Planificado</th></tr></thead><tbody id="t-fdia"></tbody></table></div>
+    </div></details>
+</section>
+
 <section class="kpis" aria-label="Indicadores">
   <div class="kpi"><b id="k-cump">–</b><span>cumplimiento de cuota<br><small id="k-cump-d"></small></span></div>
   <div class="kpi"><b id="k-car">–</b><span>unidades cargadas<br><small id="k-car-d"></small></span></div>
@@ -80,6 +104,7 @@
 
 <style>
 .graf { position: relative; height: 280px; }
+#fact .grid2 > div { min-width: 0; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
 .kpi small { color: var(--muted); font-size: .75rem; }
 #ishikawa { width: 100%; min-width: 760px; height: auto; display: block; }
@@ -128,7 +153,50 @@ function rango(r) {
 }
 const params = () => new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, transporte: $("f-tte").value });
 
+// ------------------------------------------------------------------ facturación en bultos (diaria y mensual)
+let fact = null;
+const miles = (n) => (n === null || n === undefined ? "—" : Number(n).toLocaleString("es-AR"));
+const MESES = ["ene", "feb", "mar", "abr", "may", "jun", "jul", "ago", "sep", "oct", "nov", "dic"];
+async function verFact() {
+  try {
+    const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, base: $("f-base").value });
+    const r = await fetch(`${P}/api/analisis/facturacion?${q}`, { credentials: "same-origin" }); const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || "Error " + r.status);
+    fact = d; pintarFact();
+  } catch (e) { $("f-fac-d").textContent = "No se pudo calcular (" + e.message + ")"; }
+}
+function pintarFact() {
+  if (!fact) return;
+  const c = colores(), k = fact.kpis;
+  $("f-fac").textContent = miles(k.facturado); $("f-fac-d").textContent = `${k.dias} día(s) con cargas · planificado ${miles(k.planificado)}`;
+  $("f-obj").textContent = k.objetivo ? miles(k.objetivo) : "—"; $("f-obj-d").textContent = k.objetivo ? (k.falta ? `faltan ${miles(k.falta)}` : "✔ cumplido") : "sin estimación en las bases";
+  $("f-cump").textContent = k.cumplimiento === null ? "—" : k.cumplimiento + "%";
+  $("f-cump").style.color = k.cumplimiento === null ? "" : k.cumplimiento >= 100 ? c.ok : c.warn;
+  $("f-cump-d").textContent = k.dias_con_objetivo ? `${k.dias_ok} de ${k.dias_con_objetivo} días llegaron al objetivo` : "";
+  $("f-prom").textContent = miles(k.promedio); $("f-prom-d").textContent = "por día con cargas";
+  const ds = fact.dias, ms = fact.meses;
+  grafico("g-fdia", { type: "bar", data: { labels: ds.map((x) => dmy(x.fecha).slice(0, 5)), datasets: [
+      { type: "bar", label: "Facturado", data: ds.map((x) => x.facturado), backgroundColor: c.cargadas, borderRadius: 4, borderSkipped: "start", order: 2 },
+      { type: "line", label: "Planificado (crono)", data: ds.map((x) => x.planificado), borderColor: c.asignadas, backgroundColor: c.asignadas, borderWidth: 2, pointRadius: 4, pointHoverRadius: 6, tension: .2, order: 1 },
+      { type: "line", label: "Objetivo", data: ds.map((x) => x.con_objetivo ? x.objetivo : null), borderColor: c.muted, borderDash: [6, 4], borderWidth: 1.5, pointRadius: 0, fill: false, spanGaps: false, order: 0 } ] },
+    options: base(c, { plugins: { legend: { labels: { color: c.fg, boxWidth: 12, usePointStyle: true } },
+      tooltip: { padding: 10, callbacks: { label: (t) => ` ${t.dataset.label}: ${miles(t.parsed.y)}`,
+        footer: (t) => { const x = ds[t[0].dataIndex]; return x.con_objetivo ? `${Math.round(100 * x.facturado / x.objetivo)}% del objetivo` : ""; } } } } }) });
+  grafico("g-fmes", { type: "bar", data: { labels: ms.map((m) => MESES[Number(m.mes.slice(5, 7)) - 1] + " " + m.mes.slice(2, 4)), datasets: [
+      { type: "bar", label: "Facturado", data: ms.map((m) => m.facturado), backgroundColor: c.cargadas, borderRadius: 4, borderSkipped: "start", order: 1 },
+      { type: "line", label: "Objetivo", data: ms.map((m) => m.objetivo || null), borderColor: c.muted, borderDash: [6, 4], borderWidth: 1.5, pointRadius: 3, fill: false, order: 0 } ] },
+    options: base(c, { plugins: { legend: { labels: { color: c.fg, boxWidth: 12, usePointStyle: true } },
+      tooltip: { padding: 10, callbacks: { label: (t) => ` ${t.dataset.label}: ${miles(t.parsed.y)}`,
+        footer: (t) => { const m = ms[t[0].dataIndex]; return m.objetivo ? `${Math.round(100 * m.facturado / m.objetivo)}% del objetivo` : ""; } } } } }) });
+  const p = (a, b) => (b ? Math.round(100 * a / b) + "%" : "—");
+  $("t-fmes").innerHTML = ms.slice().reverse().map((m) => `<tr><td>${MESES[Number(m.mes.slice(5, 7)) - 1]} ${m.mes.slice(0, 4)}</td><td class="n">${miles(m.facturado)}</td><td class="n">${m.objetivo ? miles(m.objetivo) : "—"}</td><td class="n">${p(m.facturado, m.objetivo)}</td><td class="n">${miles(m.planificado)}</td><td class="n">${m.dias_ok} / ${m.dias}</td></tr>`).join("")
+    || '<tr><td colspan="6" class="vacio">Sin datos.</td></tr>';
+  $("t-fdia").innerHTML = ds.slice().reverse().map((x) => `<tr><td>${dmy(x.fecha)}</td><td class="n">${miles(x.facturado)}</td><td class="n">${x.con_objetivo ? miles(x.objetivo) : "—"}</td><td class="n">${x.con_objetivo ? p(x.facturado, x.objetivo) : "—"}</td><td class="n">${miles(x.planificado)}</td></tr>`).join("")
+    || '<tr><td colspan="5" class="vacio">Sin datos en el período.</td></tr>';
+}
+
 async function ver() {
+  verFact();
   $("estado").textContent = "Calculando…";
   try {
     const r = await fetch(`${P}/api/analisis?${params()}`, { credentials: "same-origin" });
@@ -141,7 +209,7 @@ async function ver() {
 }
 
 function base(c, extra = {}) {
-  return { responsive: true, maintainAspectRatio: false, animation: false,
+  return { responsive: true, maintainAspectRatio: false, animation: false, locale: "es-AR",
     interaction: { mode: "index", intersect: false },
     plugins: { legend: { labels: { color: c.fg, boxWidth: 12, usePointStyle: true } }, tooltip: { padding: 10 } },
     scales: { x: { ticks: { color: c.muted }, grid: { display: false }, border: { color: c.line } },
@@ -244,8 +312,9 @@ $("btn-ver").onclick = ver; $("f-tte").onchange = ver;
 $("btn-csv").onclick = () => { location.href = `${P}/analisis.csv?${params()}`; };
 $("btn-imp").onclick = () => window.print();
 $("det-cerrar").onclick = () => ($("detalle").hidden = true);
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => datos && pintar());
-addEventListener("tema", () => datos && pintar());
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (datos) pintar(); pintarFact(); });
+addEventListener("tema", () => { if (datos) pintar(); pintarFact(); });
+$("f-base").onchange = verFact;
 const h = fechaAR(); $("desde").value = sumarDias(h, -29); $("hasta").value = h; ver();
 </script>
 {% endblock %}

@@ -420,7 +420,16 @@ async def bases_post(req: Request):
 def analisis_pagina(req: Request):
     u = _requiere(req)
     return plantillas.TemplateResponse(req, "analisis.html", {"u": u, "hoy": db.hoy(),
-                                                               "transportes": logica.transportes(tipo="transporte")})
+                                                               "transportes": logica.transportes(tipo="transporte"),
+                                                               "bases": [b["nombre"] for b in logica.bases()]})
+
+
+@app.get(PREFIJO + "/api/analisis/facturacion")
+def api_analisis_facturacion(req: Request, desde: str = "", hasta: str = "", base: str = ""):
+    """Facturación en bultos por día (rango) y por mes (12 meses), contra el objetivo de las bases."""
+    _requiere(req)
+    d, h = _rango(desde, hasta)
+    return {"ok": True, **crono.facturacion(d, h, base or None)}
 
 
 @app.get(PREFIJO + "/api/analisis")
