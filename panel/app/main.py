@@ -407,7 +407,8 @@ async def bases_post(req: Request):
     try:
         if f.get("jrt") and f["jrt"] not in {j["usuario"] for j in auth.jrts()}:
             raise logica.Error("Ese JRT no existe.")
-        logica.guardar_base(f.get("nombre"), f.get("tipo"), f.get("activo", "1") == "1", _int(f.get("id")), jrt=f.get("jrt") if "jrt" in f else None)
+        logica.guardar_base(f.get("nombre"), f.get("tipo"), f.get("activo", "1") == "1", _int(f.get("id")), jrt=f.get("jrt") if "jrt" in f else None,
+                            objetivo=f.get("objetivo") if "objetivo" in f else None)
         msg = "Base guardada."
     except logica.Error as e:
         return RedirectResponse(f"{PREFIJO}/transportes?error={quote(str(e))}#bases", 303)
@@ -495,6 +496,8 @@ def api_crono(req: Request, base: str = "", desde: str = "", hasta: str = "", es
                          _int(transporte_id) or None, estado, texto)
     except (logica.Error, ValueError) as e:
         return _err(e)
+    if base:                                   # objetivo diario de bultos de la base (sin los filtros de estado / transporte)
+        d["bultos"] = crono.bultos_por_dia(base, d["desde"], d["hasta"])
     m = liberaciones.marcas()                  # unidad / chofer con liberación: rojo pendiente, verde aprobada
     for f in d["filas"]:
         lib = {k: m["pat"].get(logica.norm_patente(f.get(k))) for k in ("tractor", "semi") if f.get(k)}
@@ -502,6 +505,20 @@ def api_crono(req: Request, base: str = "", desde: str = "", hasta: str = "", es
             lib["dni"] = lib["chofer"] = m["dni"].get(logica.norm_dni(f["dni"]))
         f["lib"] = {k: v for k, v in lib.items() if v}
     return d
+
+
+@app.post(PREFIJO + "/api/crono/objetivo")
+async def api_crono_objetivo(req: Request):
+    """Objetivo de bultos del día (estimación de facturación) de una base. Vacío = lo borra."""
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    try:
+        n = crono.guardar_objetivo(b.get("base"), b.get("fecha"), b.get("bultos"), u["usuario"])
+    except ValueError as e:
+        return _err(e)
+    registro.anotar("objetivo_bultos", u["usuario"], u["rol"], None, base=b.get("base"), fecha=b.get("fecha"), bultos=n)
+    return {"ok": True, "bultos": n}
 
 
 @app.post(PREFIJO + "/api/crono/importar")

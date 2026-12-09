@@ -29,6 +29,14 @@
     <div class="kpi u"><b id="k-u">–</b><span>con transporte · falta unidad</span></div>
     <div class="kpi s"><b id="k-a">–</b><span>con unidad</span></div>
     <div class="kpi r"><b id="k-f">–</b><span>facturadas</span></div>
+    <div class="kpi obj" id="k-obj" hidden>
+      <div class="obj-t"><span>🎯 Objetivo bultos</span>
+        <select id="obj-dia" title="Día"></select></div>
+      <div class="obj-n"><input id="obj-val" inputmode="numeric" placeholder="estimación" {{ '' if gestion else 'disabled' }}
+        title="Objetivo de facturación del día en bultos (Enter para guardar)"><span id="obj-suma"></span></div>
+      <div class="obj-barra"><i id="obj-bar"></i></div>
+      <span id="obj-txt"></span>
+    </div>
   </section>
   <div id="sin-vincular" class="aviso" hidden></div>
   <div id="fuera" class="aviso" hidden></div>
@@ -153,6 +161,17 @@
 .crono-tabla td.cli { white-space: normal; min-width: 16rem; }
 tr.facturada td { background: color-mix(in srgb, var(--refri) 16%, var(--card)); }
 tr.sin-asignar td.tte { color: var(--bad); font-weight: 700; }
+.kpi.obj { display: grid; gap: .3rem; grid-column: span 2; min-width: 18rem; align-content: start; }
+.kpi.obj b { display: inline; font-size: inherit; line-height: inherit; }
+.obj-t { display: flex; justify-content: space-between; align-items: center; gap: .5rem; } .obj-t span { color: var(--muted); font-size: .85rem; }
+.obj-t select { font-size: .8rem; padding: .1rem .3rem; }
+.obj-n { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
+.obj-n input { width: 8rem; font-size: 1.5rem; font-weight: 700; padding: .1rem .4rem; font-variant-numeric: tabular-nums; }
+.obj-n span { font-size: .95rem; font-variant-numeric: tabular-nums; }
+.obj-barra { height: .55rem; border-radius: 999px; background: var(--line); overflow: hidden; position: relative; }
+.obj-barra i { display: block; height: 100%; width: 0; background: var(--warn); transition: width .3s; }
+.obj-barra i.ok { background: var(--ok); }
+#obj-txt { color: var(--muted); font-size: .8rem; }
 td.lib-pend { background: var(--bad-bg) !important; } td.lib-pend a { color: var(--bad); font-weight: 800; text-decoration: none; }
 td.lib-ok { background: var(--ok-bg) !important; } td.lib-ok a { color: var(--ok); font-weight: 800; text-decoration: none; }
 td.tte .chip { font-size: .72rem; }
@@ -226,6 +245,7 @@ async function ver(solo) {             // solo = actualización automática: sin
       + `<button type="button" class="chico" id="b-ver-fuera">Ver del ${dmy(fu.desde)} al ${dmy(fu.hasta)}</button>`;
     if (fu) $("b-ver-fuera").onclick = () => { $("desde").value = fu.desde < $("desde").value ? fu.desde : $("desde").value;
                                                $("hasta").value = fu.hasta > $("hasta").value ? fu.hasta : $("hasta").value; ver(); };
+    BULTOS = d.bultos || null; pintarObjetivo();
     pintar();
     estado(`actualizado ${new Date().toLocaleTimeString("es-AR", { hour: "2-digit", minute: "2-digit" })}`);
   } catch (e) { estado("✖ " + e.message, true); }
@@ -263,6 +283,44 @@ function pintar() {
   }).join("");
   $("n-sel").textContent = SEL.size;
 }
+
+// ------------------------------------------------------------------ objetivo diario de bultos (facturación) de la base
+let BULTOS = null;
+const miles = (n) => Number(n || 0).toLocaleString("es-AR");
+function pintarObjetivo() {
+  const box = $("k-obj"); box.hidden = !BULTOS || !$("f-base").value;
+  if (box.hidden) return;
+  const dias = [], d0 = new Date($("desde").value + "T12:00:00"), d1 = new Date($("hasta").value + "T12:00:00");
+  for (let x = d0; x <= d1 && dias.length < 62; x.setDate(x.getDate() + 1)) dias.push(x.toISOString().slice(0, 10));
+  const sel = $("obj-dia"), antes = sel.value, DIAS = BULTOS.dias || {};
+  sel.innerHTML = dias.map((f) => { const b = DIAS[f] || {}; return `<option value="${f}">${f.slice(8, 10)}/${f.slice(5, 7)}${f === HOY ? " (hoy)" : ""}${b.objetivo ? " · 🎯" : ""}</option>`; }).join("");
+  sel.value = dias.includes(antes) ? antes : dias.includes(HOY) ? HOY : (dias.find((f) => DIAS[f]) || dias[0]);
+  const b = DIAS[sel.value] || { objetivo: null, total: 0, facturado: 0, cargas: 0 };
+  const objDia = b.objetivo ?? BULTOS.defecto ?? null;      // el del día si se cambió; si no, la estimación de la base
+  if (document.activeElement !== $("obj-val")) $("obj-val").value = objDia ?? "";
+  $("obj-val").title = b.del_dia ? "Cambiado para este día (vacío + Enter = vuelve a la estimación de la base)"
+    : BULTOS.defecto ? "Estimación diaria de la base (Transportes y bases). Si la cambiás acá, vale solo para este día." : "Cargá la estimación diaria de la base en Transportes y bases, o una para este día acá";
+  const obj = objDia || 0, pct = obj ? Math.round(100 * b.total / obj) : 0;
+  $("obj-suma").innerHTML = `cargas del día: <b>${miles(b.total)}</b>${obj ? ` · <b style="color:var(${pct >= 100 ? "--ok" : "--warn"})">${pct}%</b>` : ""}`;
+  $("obj-bar").style.width = Math.min(100, pct) + "%"; $("obj-bar").className = pct >= 100 ? "ok" : "";
+  $("obj-txt").textContent = `${b.cargas} carga(s)` + (b.facturado ? ` · facturado ${miles(b.facturado)}` : "")
+    + (obj ? (b.total >= obj ? ` · ✔ alcanza (sobran ${miles(b.total - obj)})` : ` · faltan ${miles(obj - b.total)} bultos`) : " · sin estimación (Transportes y bases)")
+    + (b.del_dia ? " · objetivo cambiado para este día" : obj ? " · estimación de la base" : "");
+}
+$("obj-dia").onchange = pintarObjetivo;
+async function guardarObjetivo() {
+  const fecha = $("obj-dia").value, v = $("obj-val").value.trim(), DIAS = BULTOS.dias = BULTOS.dias || {}, b = DIAS[fecha] || {};
+  if (String(b.objetivo ?? BULTOS.defecto ?? "") === v.replace(/\D/g, "")) return;
+  if (!b.del_dia && String(BULTOS.defecto ?? "") === v.replace(/\D/g, "")) return;
+  try {
+    const r = await api("/api/crono/objetivo", { base: $("f-base").value, fecha, bultos: v });
+    DIAS[fecha] = { ...{ total: 0, facturado: 0, cargas: 0 }, ...b, objetivo: r.bultos, del_dia: r.bultos != null }; $("obj-val").blur(); pintarObjetivo();
+    estado(r.bultos != null ? `🎯 Objetivo del ${fecha.slice(8, 10)}/${fecha.slice(5, 7)}: ${miles(r.bultos)} bultos (solo ese día)` : "🎯 Ese día vuelve a la estimación de la base");
+  } catch (e) { alert(e.message); }
+}
+$("obj-val").onkeydown = (e) => { if (e.key === "Enter") guardarObjetivo(); if (e.key === "Escape") { e.target.blur(); pintarObjetivo(); } };
+$("obj-val").onchange = guardarObjetivo;
+$("obj-val").onfocus = (e) => e.target.select();   // al tocarlo se reemplaza el número entero
 
 // Se actualiza solo cada 30 s (lo que cambian otros analistas, los transportes desde su link, las liberaciones),
 // salvo que estés escribiendo, con un diálogo o un filtro abierto, o con la pestaña oculta.

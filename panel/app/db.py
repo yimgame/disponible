@@ -65,7 +65,7 @@ COLUMNAS_NUEVAS = {"transportes": ["cuit TEXT", "tipo TEXT NOT NULL DEFAULT 'tra
                    "movimientos": ["avisos TEXT", "chofer_semaforo TEXT", "unidad_semaforo TEXT", "gcg_detalle TEXT", "gcg_consultado TEXT",
                                    "patente2 TEXT", "patente3 TEXT", "configuracion TEXT"],
                    "gcg": ["pais TEXT", "situacion TEXT"],
-                   "bases": ["jrt TEXT"],
+                   "bases": ["jrt TEXT", "objetivo_bultos INTEGER"],
                    "proveedores": ["jrt TEXT"],
                    "documentos_criticos": ["aplica_a TEXT NOT NULL DEFAULT 'chofer'"]}
 

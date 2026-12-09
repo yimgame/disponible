@@ -84,6 +84,9 @@ def iniciar():
             if "token_chofer" not in {r["name"] for r in c.execute(f"PRAGMA table_info({tabla})")}:
                 c.execute(f"ALTER TABLE {tabla} ADD COLUMN token_chofer TEXT")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS crono_token_chofer ON crono(token_chofer)")
+        # objetivo diario de bultos (estimación de facturación) por base y día (2026-12-09)
+        c.execute("""CREATE TABLE IF NOT EXISTS objetivos (base TEXT NOT NULL COLLATE NOCASE, fecha TEXT NOT NULL, bultos INTEGER NOT NULL,
+                     por TEXT, actualizado TEXT, PRIMARY KEY (base, fecha))""")
 
 
 # ------------------------------------------------------------------ pegar / importar
@@ -818,3 +821,46 @@ def tsv(filas, columnas=None):
     for f in filas:
         lineas.append("\t".join(str(f.get(c) or "").replace("\t", " ") for c, _ in cols))
     return "\n".join(lineas)
+
+
+# ------------------------------------------------------------------ objetivo diario de bultos (2026-12-09)
+def _bultos(v):
+    """«2931», «2.931», «2,931», «2931 BU» → 2931 (los bultos son enteros)."""
+    d = re.sub(r"[^\d]", "", str(v or "").split()[0] if str(v or "").strip() else "")
+    return int(d) if d else 0
+
+
+def bultos_por_dia(base, desde, hasta):
+    """{"defecto": estimación diaria de la base, "dias": {fecha: {"objetivo" (solo si ese día se cambió), "total", "facturado",
+    "cargas"}}}. Cuenta las cargas del crono y las que ya se pasaron al Histórico (fecha de carga = FECHAP)."""
+    out = {}
+    with closing(db.con()) as c:
+        for tabla in ("crono", "crono_historico"):
+            for r in c.execute(f"SELECT fecha_p_iso, bl, facturada FROM {tabla} WHERE base=? COLLATE NOCASE AND fecha_p_iso BETWEEN ? AND ?",
+                               (base, desde, hasta)):
+                x = out.setdefault(r["fecha_p_iso"], {"objetivo": None, "total": 0, "facturado": 0, "cargas": 0})
+                n = _bultos(r["bl"])
+                x["total"] += n; x["cargas"] += 1
+                if r["facturada"] or tabla == "crono_historico":
+                    x["facturado"] += n
+        for r in c.execute("SELECT fecha, bultos FROM objetivos WHERE base=? COLLATE NOCASE AND fecha BETWEEN ? AND ?", (base, desde, hasta)):
+            x = out.setdefault(r["fecha"], {"objetivo": None, "total": 0, "facturado": 0, "cargas": 0})
+            x["objetivo"], x["del_dia"] = r["bultos"], True
+        b = c.execute("SELECT objetivo_bultos FROM bases WHERE nombre=? COLLATE NOCASE", (base,)).fetchone()
+    defecto = b["objetivo_bultos"] if b else None
+    return {"defecto": defecto, "dias": dict(sorted(out.items()))}
+
+
+def guardar_objetivo(base, fecha, bultos, usuario):
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(fecha or "")):
+        raise ValueError("Fecha inválida.")
+    if not base:
+        raise ValueError("Elegí la base.")
+    b = _bultos(bultos) if str(bultos or "").strip() else None
+    with closing(db.con()) as c, c:
+        if b is None:
+            c.execute("DELETE FROM objetivos WHERE base=? COLLATE NOCASE AND fecha=?", (base, fecha))
+        else:
+            c.execute("INSERT OR REPLACE INTO objetivos (base, fecha, bultos, por, actualizado) VALUES (?,?,?,?,?)",
+                      (base, fecha, b, usuario, db.ahora_iso()))
+    return b

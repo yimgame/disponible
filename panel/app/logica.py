@@ -975,7 +975,7 @@ def bases(solo_activas=False):
     return [b for b in filas if b["activo"] or not solo_activas]
 
 
-def guardar_base(nombre, tipo=None, activo=1, bid=None, solo_si_no_existe=False, jrt=None):
+def guardar_base(nombre, tipo=None, activo=1, bid=None, solo_si_no_existe=False, jrt=None, objetivo=None):
     nombre = _txt(nombre, 120)
     if len(nombre) < 2:
         raise Error("Poné el nombre de la base.")
@@ -989,6 +989,9 @@ def guardar_base(nombre, tipo=None, activo=1, bid=None, solo_si_no_existe=False,
             if ya and ya["id"] != bid:
                 raise Error("Ya hay una base con ese nombre.")
             c.execute("UPDATE bases SET nombre=?, tipo=?, activo=? WHERE id=?", (nombre, _txt(tipo, 40) or None, 1 if activo else 0, bid))
+            if objetivo is not None:             # estimación diaria de bultos (objetivo de facturación); '' = sin
+                n = re.sub(r"\D", "", str(objetivo))
+                c.execute("UPDATE bases SET objetivo_bultos=? WHERE id=?", (int(n) if n else None, bid))
             if jrt is not None:                  # JRT de la base ('' = ninguno)
                 c.execute("UPDATE bases SET jrt=? WHERE id=?", (_txt(jrt, 60).lower() or None, bid))
         elif ya:

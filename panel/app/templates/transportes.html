@@ -71,17 +71,18 @@
   <p class="suave">Las que aparecen para elegir al <b>asignar</b> una unidad. Si al asignar se escribe una base nueva, se agrega sola.</p>
   {% if bases %}
   <div class="tabla"><table>
-    <thead><tr><th>Base</th><th>Tipo</th><th>JRT</th><th class="n">Asignaciones</th><th>Estado</th>{% if gestion %}<th></th>{% endif %}</tr></thead>
+    <thead><tr><th>Base</th><th>Tipo</th><th>JRT</th><th title="Objetivo diario de facturación en bultos (se ve en el Crono; un día puntual se puede cambiar ahí)">Estimación diaria (bultos)</th><th class="n">Asignaciones</th><th>Estado</th>{% if gestion %}<th></th>{% endif %}</tr></thead>
     <tbody>{% for b in bases %}
       <tr class="{{ '' if b.activo else 'apagado' }}">
         {% if gestion %}<td><input form="b{{ b.id }}" name="nombre" value="{{ b.nombre }}" maxlength="120"></td>
         <td><input form="b{{ b.id }}" name="tipo" value="{{ b.tipo or '' }}" maxlength="40" placeholder="CD, planta, cliente…"></td>
         <td><select form="b{{ b.id }}" name="jrt"><option value="">— sin JRT —</option>
           {% for j in jrts %}<option value="{{ j.usuario }}" {{ 'selected' if b.jrt == j.usuario }}>{{ j.nombre or j.usuario }}</option>{% endfor %}</select></td>
+        <td><input form="b{{ b.id }}" name="objetivo" value="{{ b.objetivo_bultos or '' }}" inputmode="numeric" size="8" placeholder="bultos/día"></td>
         <td class="n">{{ b.usos }}</td>
         <td><select form="b{{ b.id }}" name="activo"><option value="1" {{ 'selected' if b.activo }}>Activa</option><option value="0" {{ 'selected' if not b.activo }}>Inactiva</option></select></td>
         <td><button form="b{{ b.id }}" class="chico pri">Guardar</button></td>
-        {% else %}<td>{{ b.nombre }}</td><td>{{ b.tipo or '' }}</td><td>{% for j in jrts if j.usuario == b.jrt %}{{ j.nombre or j.usuario }}{% endfor %}</td><td class="n">{{ b.usos }}</td><td>{{ 'Activa' if b.activo else 'Inactiva' }}</td>{% endif %}
+        {% else %}<td>{{ b.nombre }}</td><td>{{ b.tipo or '' }}</td><td>{% for j in jrts if j.usuario == b.jrt %}{{ j.nombre or j.usuario }}{% endfor %}</td><td class="n">{{ '{:,}'.format(b.objetivo_bultos).replace(',', '.') if b.objetivo_bultos else '' }}</td><td class="n">{{ b.usos }}</td><td>{{ 'Activa' if b.activo else 'Inactiva' }}</td>{% endif %}
       </tr>{% endfor %}</tbody>
   </table></div>
   {% for b in bases %}<form method="post" action="{{ P }}/bases" id="b{{ b.id }}"><input type="hidden" name="id" value="{{ b.id }}"></form>{% endfor %}
