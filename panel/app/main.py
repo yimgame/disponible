@@ -550,7 +550,8 @@ async def api_crono_importar(req: Request):
     if isinstance(b.get("texto"), str):           # lo pegado tal cual: filas por renglón, columnas por tab
         filas = [l.split("\t") for l in b["texto"].replace("\r\n", "\n").replace("\r", "\n").split("\n")]
     try:
-        return {"ok": True, **crono.importar(b.get("base"), filas or [], u["usuario"], b.get("simular", True) is not False)}
+        return {"ok": True, **crono.importar(b.get("base"), filas or [], u["usuario"], b.get("simular", True) is not False,
+                                             fecha_carga=db.hoy() if b.get("factura_hoy") else None)}
     except logica.Error as e:
         return _err(e)
 
@@ -637,6 +638,8 @@ async def api_crono_lote(req: Request, accion: str):
     try:
         if accion in ("facturada", "no_facturada"):
             return {"ok": True, "n": crono.marcar(b.get("ids") or [], accion == "facturada", u["usuario"])}
+        if accion == "hoy":                         # «📅 Factura hoy»: fecha de carga = hoy
+            return {"ok": True, "n": crono.mover_fecha(b.get("ids") or [], db.hoy(), u["usuario"])}
         if accion in ("planta", "no_planta"):       # unidad en planta (manual)
             return {"ok": True, "n": crono.en_planta(b.get("ids") or [], accion == "planta", u["usuario"])}
         if accion == "borrar":

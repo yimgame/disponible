@@ -48,7 +48,8 @@
       (CARGA, ZONA, CLIENTE, CL, PL, BL, Kg, M3, TEMP, FECHAT, HORAT, COD, OBSERVACION, FECHAP, HORAP, PK, Custodia, TRANSPORTE, CHOFER, DNI, TRACTOR, SEMI, PL, Custodia).
       Cada carga se identifica por su <b>número de CARGA</b>: si ya estaba se actualiza (lo vacío no borra nada) y si no, se agrega.</p>
     <div class="filtros"><label>Base <select id="c-base">{% for b in bases %}<option>{{ b.nombre }}</option>{% endfor %}</select></label>
-      <label>o archivo (.xlsx) <input type="file" id="c-archivo" accept=".xlsx,.xls,.csv"></label></div>
+      <label>o archivo (.xlsx) <input type="file" id="c-archivo" accept=".xlsx,.xls,.csv"></label>
+      <label class="switch" title="La FECHAP de la planilla no se usa: todas las cargas quedan con fecha de carga de hoy (las planillas a veces traen día y mes cruzados, ej. 12/3 = 3 de diciembre)"><input type="checkbox" id="c-hoy" checked> 📅 Todo lo que pego factura hoy</label></div>
     <textarea id="c-texto" rows="6" placeholder="Pegá acá (Ctrl+V) las filas del crono…" style="width:100%;font:12px var(--mono)"></textarea>
     <div class="filtros"><button type="button" id="c-revisar">🔍 Revisar</button><button type="button" class="pri" id="c-importar" disabled>⬆ Cargar al crono</button>
       <span class="suave" id="c-estado"></span></div>
@@ -61,6 +62,7 @@
       <span class="suave"><b id="n-sel">0</b> seleccionadas <span id="ft-info" class="ft-estado"></span>:</span>
       <button type="button" data-lote="facturada">🟦 Marcar facturadas</button>
       <button type="button" data-lote="planta" title="Las unidades de las cargas marcadas están en planta">🏭 En planta</button>
+      <button type="button" data-lote="hoy" title="Pone la fecha de carga (FECHAP) de las marcadas en hoy (para planillas con las fechas mal)">📅 Factura hoy</button>
       <button type="button" data-lote="historico" title="Las cargas ya despachadas salen del crono y pasan al Histórico (mismas columnas + base)">📦 Enviar a Histórico</button>
       <button type="button" id="b-custodia" title="Registrar con qué empresa de custodia salen las cargas marcadas">🛡 Custodia</button>
       <button type="button" id="b-copiar">📋 Copiar (para mail / Excel)</button>
@@ -372,6 +374,15 @@ document.querySelectorAll("[data-lote]").forEach((b) => b.onclick = async () => 
   const marcadas = FILAS.filter((f) => SEL.has(f.id));
   if (a === "facturada" && marcadas.length && marcadas.every((f) => f.facturada)) a = "no_facturada";   // toggle
   if (a === "planta" && marcadas.length && marcadas.every((f) => f.en_planta)) a = "no_planta";
+  if (a === "hoy") {
+    const otras = marcadas.filter((f) => f.fecha_p_iso !== HOY).length;
+    if (!otras) return alert("Las marcadas ya tienen fecha de carga de hoy.");
+    if (!confirm(`¿Pasar ${otras} carga(s) a fecha de carga HOY (${HOY.split("-").reverse().join("/")})? Queda en el Registro con la fecha anterior.`)) return;
+    try { const r = await api("/api/crono-lote/hoy", { ids: [...SEL] }); $("desde").value = $("desde").value > HOY ? HOY : $("desde").value;
+          $("hasta").value = $("hasta").value < HOY ? HOY : $("hasta").value; await ver(); estado(`📅 ${r.n} carga(s) con fecha de carga de hoy`); }
+    catch (e) { alert(e.message); }
+    return;
+  }
   if (a === "borrar" && !confirm(`¿Borrar ${SEL.size} carga(s) del crono? Si tenían unidad asignada, vuelve al disponible.`)) return;
   if (a === "historico") {
     const sinFact = FILAS.filter((f) => SEL.has(f.id) && !f.facturada).length;
@@ -597,7 +608,7 @@ if (GESTION) {
   };
   $("c-texto").oninput = () => { FILAS_ARCH = null; $("c-archivo").value = ""; $("c-importar").disabled = true; };
   async function correr(simular) {
-    const cuerpo = { base: $("c-base").value, simular };
+    const cuerpo = { base: $("c-base").value, simular, factura_hoy: $("c-hoy").checked };
     if (FILAS_ARCH) cuerpo.filas = FILAS_ARCH; else cuerpo.texto = $("c-texto").value;
     if (!FILAS_ARCH && !cuerpo.texto.trim()) return alert("Pegá las filas del crono o elegí el archivo.");
     try {
@@ -620,6 +631,8 @@ if (GESTION) {
       }
     } catch (e) { $("c-res").innerHTML = `<p class="error">✖ ${esc(e.message)}</p>`; }
   }
+  try { if (localStorage.getItem("disp_factura_hoy") === "0") $("c-hoy").checked = false; } catch (e) {}
+  $("c-hoy").onchange = () => { try { localStorage.setItem("disp_factura_hoy", $("c-hoy").checked ? "1" : "0"); } catch (e) {} $("c-importar").disabled = true; };
   $("c-revisar").onclick = () => correr(true);
   $("c-importar").onclick = () => correr(false);
 }

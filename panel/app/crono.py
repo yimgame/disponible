@@ -199,7 +199,7 @@ def guardar_alias(texto, transporte_id):
     return {"transporte": t["nombre"] if t else "", "filas": n_filas}
 
 
-def importar(base, filas, usuario, simular=True):
+def importar(base, filas, usuario, simular=True, fecha_carga=None):
     """Alta/actualización por (base, CARGA). Lo que viene vacío no borra lo que ya había (así se puede pegar
     solo una parte de las columnas). Devuelve el resumen y una vista previa."""
     base = logica._txt(base, 80)
@@ -226,7 +226,9 @@ def importar(base, filas, usuario, simular=True):
                     f["transporte_id"] = tid
                 elif f["transporte"] not in r["sin_vincular"] and norm(f["transporte"]) not in ("", "-"):
                     r["sin_vincular"].append(f["transporte"])
-            if f.get("fecha_p"):
+            if fecha_carga:                     # «lo que pego hoy factura hoy»: la FECHAP de la planilla no manda
+                f["fecha_p"], f["fecha_p_iso"] = f"{fecha_carga[8:10]}/{fecha_carga[5:7]}/{fecha_carga[:4]}", fecha_carga
+            elif f.get("fecha_p"):
                 f["fecha_p_iso"] = _fecha_iso(f["fecha_p"]) or None
             ant = c.execute("SELECT * FROM crono WHERE base=? AND carga=?", (base, f["carga"])).fetchone()
             if ant:
@@ -248,7 +250,7 @@ def importar(base, filas, usuario, simular=True):
                     c.execute(f"INSERT INTO crono ({', '.join(fila)}) VALUES ({', '.join('?' * len(fila))})", list(fila.values()))
     if not simular and (r["nuevas"] or r["actualizadas"]):
         registro.anotar("importo_crono", usuario, "analista", None, base=base, nuevas=r["nuevas"], actualizadas=r["actualizadas"],
-                        cargas=len(datos))
+                        cargas=len(datos), fecha_carga=fecha_carga)
     r["vista"] = datos[:8]
     fechas = sorted(x for x in (f.get("fecha_p_iso") or _fecha_iso(f.get("fecha_p")) for f in datos) if x)
     r["fechas"] = [fechas[0], fechas[-1]] if fechas else None        # para mostrar justo lo que se cargó
@@ -923,3 +925,22 @@ def facturacion(desde, hasta, base=None):
                      "dias": len(serie), "promedio": round(fac / len(serie)) if serie else 0,
                      "dias_con_objetivo": sum(1 for y in serie if y["con_objetivo"]),
                      "dias_ok": sum(1 for y in serie if y["con_objetivo"] and y["facturado"] >= y["objetivo"])}}
+
+
+def mover_fecha(ids, fecha, usuario):
+    """«📅 Factura hoy»: cambia la fecha de carga (FECHAP) de las seleccionadas (ej. planillas con día y mes cruzados)."""
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(fecha or "")):
+        raise logica.Error("Fecha inválida.")
+    ids = [int(i) for i in ids][:2000]
+    if not ids:
+        return 0
+    dmy = f"{fecha[8:10]}/{fecha[5:7]}/{fecha[:4]}"
+    with closing(db.con()) as c, c:
+        filas = [dict(r) for r in c.execute(f"SELECT id, carga, base, fecha_p, transporte_id, transporte FROM crono WHERE id IN ({','.join('?' * len(ids))})", ids)]
+        c.executemany("UPDATE crono SET fecha_p=?, fecha_p_iso=?, actualizado=?, actualizado_por=? WHERE id=?",
+                      [(dmy, fecha, db.ahora_iso(), usuario, f["id"]) for f in filas])
+    for f in filas:
+        if f["fecha_p"] != dmy:
+            registro.anotar("cambio_fecha_carga", usuario, "analista", (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
+                            antes=f["fecha_p"] or None, ahora=dmy)
+    return len(filas)
