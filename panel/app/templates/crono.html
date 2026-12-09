@@ -34,8 +34,8 @@
         <select id="obj-dia" title="Día"></select></div>
       <div class="obj-n"><input id="obj-val" inputmode="numeric" placeholder="estimación" {{ '' if gestion else 'disabled' }}
         title="Objetivo de facturación del día en bultos (Enter para guardar)"><span id="obj-suma"></span></div>
-      <div class="obj-barra"><i id="obj-bar"></i></div>
-      <span id="obj-txt"></span>
+      <div class="obj-barra" title="verde = facturado · azul = en planta (se podría facturar)"><i id="obj-bar"></i><i id="obj-bar2"></i></div>
+      <div class="obj-filas" id="obj-filas"></div>
     </div>
   </section>
   <div id="sin-vincular" class="aviso" hidden></div>
@@ -60,6 +60,7 @@
     <div class="filtros" id="lote" {% if not gestion %}hidden{% endif %}>
       <span class="suave"><b id="n-sel">0</b> seleccionadas <span id="ft-info" class="ft-estado"></span>:</span>
       <button type="button" data-lote="facturada">🟦 Marcar facturadas</button>
+      <button type="button" data-lote="planta" title="Las unidades de las cargas marcadas están en planta">🏭 En planta</button>
       <button type="button" data-lote="historico" title="Las cargas ya despachadas salen del crono y pasan al Histórico (mismas columnas + base)">📦 Enviar a Histórico</button>
       <button type="button" id="b-custodia" title="Registrar con qué empresa de custodia salen las cargas marcadas">🛡 Custodia</button>
       <button type="button" id="b-copiar">📋 Copiar (para mail / Excel)</button>
@@ -161,17 +162,23 @@
 .crono-tabla td.cli { white-space: normal; min-width: 16rem; }
 tr.facturada td { background: color-mix(in srgb, var(--refri) 16%, var(--card)); }
 tr.sin-asignar td.tte { color: var(--bad); font-weight: 700; }
-.kpi.obj { display: grid; gap: .3rem; grid-column: span 2; min-width: 18rem; align-content: start; }
+.kpis { align-items: start; }
+.kpi.obj { display: grid; gap: .3rem; grid-column: span 3; min-width: 18rem; align-content: start; }
+@media (max-width: 60rem) { .kpi.obj { grid-column: 1 / -1; } }
 .kpi.obj b { display: inline; font-size: inherit; line-height: inherit; }
 .obj-t { display: flex; justify-content: space-between; align-items: center; gap: .5rem; } .obj-t span { color: var(--muted); font-size: .85rem; }
 .obj-t select { font-size: .8rem; padding: .1rem .3rem; }
 .obj-n { display: flex; align-items: baseline; gap: .5rem; flex-wrap: wrap; }
 .obj-n input { width: 8rem; font-size: 1.5rem; font-weight: 700; padding: .1rem .4rem; font-variant-numeric: tabular-nums; }
 .obj-n span { font-size: .95rem; font-variant-numeric: tabular-nums; }
-.obj-barra { height: .55rem; border-radius: 999px; background: var(--line); overflow: hidden; position: relative; }
-.obj-barra i { display: block; height: 100%; width: 0; background: var(--warn); transition: width .3s; }
-.obj-barra i.ok { background: var(--ok); }
-#obj-txt { color: var(--muted); font-size: .8rem; }
+.obj-barra { height: .6rem; border-radius: 999px; background: var(--line); overflow: hidden; display: flex; }
+.obj-barra i { display: block; height: 100%; width: 0; transition: width .3s; }
+#obj-bar { background: var(--ok); } #obj-bar2 { background: repeating-linear-gradient(45deg, var(--refri), var(--refri) 4px, color-mix(in srgb, var(--refri) 60%, transparent) 4px, color-mix(in srgb, var(--refri) 60%, transparent) 8px); }
+.obj-filas { display: grid; grid-template-columns: auto auto 1fr; gap: .1rem .6rem; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.obj-filas span:nth-child(3n+1) { color: var(--muted); } .obj-filas span:nth-child(3n+2) { text-align: right; font-weight: 700; }
+.obj-filas .falta { color: var(--warn); } .obj-filas .ok { color: var(--ok); } .obj-filas .pl { color: var(--refri); }
+.acc-fila button.planta-si { background: color-mix(in srgb, var(--refri) 30%, var(--card)); border-color: var(--refri); }
+tr.en-planta td:nth-child(2) { box-shadow: inset 4px 0 0 var(--refri); }
 td.lib-pend { background: var(--bad-bg) !important; } td.lib-pend a { color: var(--bad); font-weight: 800; text-decoration: none; }
 td.lib-ok { background: var(--ok-bg) !important; } td.lib-ok a { color: var(--ok); font-weight: 800; text-decoration: none; }
 td.tte .chip { font-size: .72rem; }
@@ -260,6 +267,7 @@ function pintar() {
   cuerpo.innerHTML = VISTA.map((f) => {
     const acc = GESTION ? (f.facturada ? "" : f.uso_id ? `<button type="button" data-quitar="${f.id}" title="Quitar la unidad (vuelve al disponible; la carga sigue del transporte)">✖ unidad</button>`
       : `<button type="button" data-transporte="${f.id}" title="Darle la carga a un transporte">🚚</button><button type="button" class="pri" data-asignar="${f.id}" title="Elegir la unidad del disponible">Unidad</button>`)
+      + (f.facturada ? "" : `<button type="button" class="${f.en_planta ? "planta-si" : ""}" data-planta="${f.id}" title="${f.en_planta ? "En planta desde " + esc(f.en_planta.slice(11, 16)) + (f.en_planta_por ? " (" + esc(f.en_planta_por) + ")" : "") + " — tocá para desmarcar" : "Marcar que la unidad está en planta (sus bultos se podrían facturar)"}">🏭</button>`)
       + `<button type="button" data-editar="${f.id}" title="Editar">✏</button><button type="button" data-incidencia="${f.id}" title="Informar una incidencia (mail a los administradores)">⚠</button>` : "";
     const celdas = COLUMNAS.map((c) => {
       let v = f[c.campo] ?? "";
@@ -278,10 +286,17 @@ function pintar() {
       }
       return `<td class="${c.campo === "cliente" ? "cli" : ""}" title="${esc(v)}">${esc(v)}</td>`;
     }).join("");
-    return `<tr class="${f.facturada ? "facturada" : ""} ${vacia(f.transporte) && !f.facturada ? "sin-asignar" : ""}" data-id="${f.id}">
+    return `<tr class="${f.facturada ? "facturada" : ""} ${vacia(f.transporte) && !f.facturada ? "sin-asignar" : ""} ${f.en_planta && !f.facturada ? "en-planta" : ""}" data-id="${f.id}">
       <td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""} ${GESTION ? "" : "disabled"}></td><td><div class="acc-fila">${acc}</div></td>${celdas}</tr>`;
   }).join("");
-  $("n-sel").textContent = SEL.size;
+  $("n-sel").textContent = SEL.size; etiquetasLote();
+}
+// los botones de facturada / en planta marcan o desmarcan según lo seleccionado
+function etiquetasLote() {
+  const m = FILAS.filter((f) => SEL.has(f.id)), todas = (k) => m.length && m.every((f) => f[k]);
+  const bf = document.querySelector('[data-lote="facturada"]'), bp = document.querySelector('[data-lote="planta"]');
+  if (bf) bf.textContent = todas("facturada") ? "⬜ Desmarcar facturadas" : "🟦 Marcar facturadas";
+  if (bp) bp.textContent = todas("en_planta") ? "🏭 Sacar de planta" : "🏭 En planta";
 }
 
 // ------------------------------------------------------------------ objetivo diario de bultos (facturación) de la base
@@ -300,12 +315,17 @@ function pintarObjetivo() {
   if (document.activeElement !== $("obj-val")) $("obj-val").value = objDia ?? "";
   $("obj-val").title = b.del_dia ? "Cambiado para este día (vacío + Enter = vuelve a la estimación de la base)"
     : BULTOS.defecto ? "Estimación diaria de la base (Transportes y bases). Si la cambiás acá, vale solo para este día." : "Cargá la estimación diaria de la base en Transportes y bases, o una para este día acá";
-  const obj = objDia || 0, pct = obj ? Math.round(100 * b.total / obj) : 0;
-  $("obj-suma").innerHTML = `cargas del día: <b>${miles(b.total)}</b>${obj ? ` · <b style="color:var(${pct >= 100 ? "--ok" : "--warn"})">${pct}%</b>` : ""}`;
-  $("obj-bar").style.width = Math.min(100, pct) + "%"; $("obj-bar").className = pct >= 100 ? "ok" : "";
-  $("obj-txt").textContent = `${b.cargas} carga(s)` + (b.facturado ? ` · facturado ${miles(b.facturado)}` : "")
-    + (obj ? (b.total >= obj ? ` · ✔ alcanza (sobran ${miles(b.total - obj)})` : ` · faltan ${miles(obj - b.total)} bultos`) : " · sin estimación (Transportes y bases)")
-    + (b.del_dia ? " · objetivo cambiado para este día" : obj ? " · estimación de la base" : "");
+  const obj = objDia || 0, fac = b.facturado || 0, pl = b.en_planta || 0, pct = (n) => obj ? Math.round(100 * n / obj) : 0;
+  $("obj-suma").innerHTML = obj ? `facturado <b style="color:var(${fac >= obj ? "--ok" : "--warn"})">${pct(fac)}%</b>` : "";
+  $("obj-bar").style.width = Math.min(100, pct(fac)) + "%"; $("obj-bar2").style.width = Math.min(100 - Math.min(100, pct(fac)), pct(pl)) + "%";
+  const falta = obj - fac, conPlanta = fac + pl;
+  const filas = [
+    ["✅ Facturado", miles(fac), obj ? `${pct(fac)}% · ` + (falta > 0 ? `<b class="falta">faltan ${miles(falta)}</b>` : `<b class="ok">✔ objetivo cumplido (+${miles(-falta)})</b>`) : ""],
+    ["🏭 En planta", miles(pl), `<span class="pl">${b.n_planta || 0} unidad(es) sin facturar</span>` + (obj && pl ? ` → con ellas ${pct(conPlanta)}%` + (conPlanta < obj ? ` (faltarían ${miles(obj - conPlanta)})` : " ✔ alcanza") : "")],
+    ["📋 Cargas del día", miles(b.total), `${b.cargas} carga(s)` + (obj ? (b.total >= obj ? " · el crono alcanza" : ` · <span class="falta">el crono no alcanza (−${miles(obj - b.total)})</span>`) : "")],
+  ];
+  $("obj-filas").innerHTML = filas.map(([a, n, t]) => `<span>${a}</span><span>${n}</span><span>${t}</span>`).join("")
+    + `<span></span><span></span><span class="suave">${obj ? (b.del_dia ? "objetivo cambiado para este día" : "estimación de la base") : "sin estimación: cargala en Transportes y bases"}</span>`;
 }
 $("obj-dia").onchange = pintarObjetivo;
 async function guardarObjetivo() {
@@ -322,6 +342,15 @@ $("obj-val").onkeydown = (e) => { if (e.key === "Enter") guardarObjetivo(); if (
 $("obj-val").onchange = guardarObjetivo;
 $("obj-val").onfocus = (e) => e.target.select();   // al tocarlo se reemplaza el número entero
 
+$("t-crono").addEventListener("click", async (e) => {
+  const b = e.target.closest("[data-planta]"); if (!b) return;
+  const f = FILAS.find((x) => x.id === Number(b.dataset.planta)); if (!f) return;
+  b.disabled = true;
+  try { await api("/api/crono-lote/" + (f.en_planta ? "no_planta" : "planta"), { ids: [f.id] }); await ver(true);
+        estado(f.en_planta ? `Carga ${f.carga}: ya no figura en planta` : `🏭 Carga ${f.carga}: unidad en planta`); }
+  catch (er) { alert(er.message); b.disabled = false; }
+});
+
 // Se actualiza solo cada 30 s (lo que cambian otros analistas, los transportes desde su link, las liberaciones),
 // salvo que estés escribiendo, con un diálogo o un filtro abierto, o con la pestaña oculta.
 function ocupado() {
@@ -334,12 +363,15 @@ document.addEventListener("visibilitychange", () => { if (!document.hidden) ver(
 
 // ------------------------------------------------------------------ selección y lote
 $("t-crono").addEventListener("change", (e) => {
-  if (e.target.dataset.sel) { const id = Number(e.target.dataset.sel); e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; }
+  if (e.target.dataset.sel) { const id = Number(e.target.dataset.sel); e.target.checked ? SEL.add(id) : SEL.delete(id); $("n-sel").textContent = SEL.size; etiquetasLote(); }
 });
 $("sel-todo").onchange = (e) => { SEL = new Set(e.target.checked ? VISTA.map((f) => f.id) : []); pintar(); };   // las que se ven
 document.querySelectorAll("[data-lote]").forEach((b) => b.onclick = async () => {
   if (!SEL.size) return alert("Marcá primero las cargas (casilla de la izquierda).");
-  const a = b.dataset.lote;
+  let a = b.dataset.lote;
+  const marcadas = FILAS.filter((f) => SEL.has(f.id));
+  if (a === "facturada" && marcadas.length && marcadas.every((f) => f.facturada)) a = "no_facturada";   // toggle
+  if (a === "planta" && marcadas.length && marcadas.every((f) => f.en_planta)) a = "no_planta";
   if (a === "borrar" && !confirm(`¿Borrar ${SEL.size} carga(s) del crono? Si tenían unidad asignada, vuelve al disponible.`)) return;
   if (a === "historico") {
     const sinFact = FILAS.filter((f) => SEL.has(f.id) && !f.facturada).length;

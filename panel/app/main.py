@@ -617,6 +617,8 @@ async def api_crono_lote(req: Request, accion: str):
     try:
         if accion in ("facturada", "no_facturada"):
             return {"ok": True, "n": crono.marcar(b.get("ids") or [], accion == "facturada", u["usuario"])}
+        if accion in ("planta", "no_planta"):       # unidad en planta (manual)
+            return {"ok": True, "n": crono.en_planta(b.get("ids") or [], accion == "planta", u["usuario"])}
         if accion == "borrar":
             return {"ok": True, "n": crono.borrar(b.get("ids") or [], u["usuario"])}
         if accion == "alias":

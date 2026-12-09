@@ -81,8 +81,12 @@ def iniciar():
     with closing(db.con()) as c, c:
         c.executescript(ESQUEMA)
         for tabla in ("crono", "crono_historico"):     # link único de la carga para el chofer (2026-12-08)
-            if "token_chofer" not in {r["name"] for r in c.execute(f"PRAGMA table_info({tabla})")}:
+            cols = {r["name"] for r in c.execute(f"PRAGMA table_info({tabla})")}
+            if "token_chofer" not in cols:
                 c.execute(f"ALTER TABLE {tabla} ADD COLUMN token_chofer TEXT")
+            for col in ("en_planta", "en_planta_por"):     # unidad en planta (manual; más adelante, satelital) 2026-12-09
+                if col not in cols:
+                    c.execute(f"ALTER TABLE {tabla} ADD COLUMN {col} TEXT")
         c.execute("CREATE UNIQUE INDEX IF NOT EXISTS crono_token_chofer ON crono(token_chofer)")
         # objetivo diario de bultos (estimación de facturación) por base y día (2026-12-09)
         c.execute("""CREATE TABLE IF NOT EXISTS objetivos (base TEXT NOT NULL COLLATE NOCASE, fecha TEXT NOT NULL, bultos INTEGER NOT NULL,
@@ -836,15 +840,17 @@ def bultos_por_dia(base, desde, hasta):
     out = {}
     with closing(db.con()) as c:
         for tabla in ("crono", "crono_historico"):
-            for r in c.execute(f"SELECT fecha_p_iso, bl, facturada FROM {tabla} WHERE base=? COLLATE NOCASE AND fecha_p_iso BETWEEN ? AND ?",
+            for r in c.execute(f"SELECT fecha_p_iso, bl, facturada, en_planta FROM {tabla} WHERE base=? COLLATE NOCASE AND fecha_p_iso BETWEEN ? AND ?",
                                (base, desde, hasta)):
-                x = out.setdefault(r["fecha_p_iso"], {"objetivo": None, "total": 0, "facturado": 0, "cargas": 0})
+                x = out.setdefault(r["fecha_p_iso"], {"objetivo": None, "total": 0, "facturado": 0, "cargas": 0, "en_planta": 0, "n_planta": 0})
                 n = _bultos(r["bl"])
                 x["total"] += n; x["cargas"] += 1
                 if r["facturada"] or tabla == "crono_historico":
                     x["facturado"] += n
+                elif r["en_planta"]:                # unidad en planta, todavía sin facturar: se podría facturar
+                    x["en_planta"] += n; x["n_planta"] += 1
         for r in c.execute("SELECT fecha, bultos FROM objetivos WHERE base=? COLLATE NOCASE AND fecha BETWEEN ? AND ?", (base, desde, hasta)):
-            x = out.setdefault(r["fecha"], {"objetivo": None, "total": 0, "facturado": 0, "cargas": 0})
+            x = out.setdefault(r["fecha"], {"objetivo": None, "total": 0, "facturado": 0, "cargas": 0, "en_planta": 0, "n_planta": 0})
             x["objetivo"], x["del_dia"] = r["bultos"], True
         b = c.execute("SELECT objetivo_bultos FROM bases WHERE nombre=? COLLATE NOCASE", (base,)).fetchone()
     defecto = b["objetivo_bultos"] if b else None
@@ -864,3 +870,18 @@ def guardar_objetivo(base, fecha, bultos, usuario):
             c.execute("INSERT OR REPLACE INTO objetivos (base, fecha, bultos, por, actualizado) VALUES (?,?,?,?,?)",
                       (base, fecha, b, usuario, db.ahora_iso()))
     return b
+
+
+def en_planta(ids, si, usuario):
+    """Marca / desmarca «unidad en planta» (manual por ahora; la idea es que lo dé el satelital)."""
+    ids = [int(i) for i in ids][:2000]
+    if not ids:
+        return 0
+    with closing(db.con()) as c, c:
+        filas = [dict(r) for r in c.execute(f"SELECT id, carga, base, transporte_id, transporte, tractor FROM crono WHERE id IN ({','.join('?' * len(ids))})", ids)]
+        c.executemany("UPDATE crono SET en_planta=?, en_planta_por=? WHERE id=?",
+                      [(db.ahora_iso() if si else None, usuario if si else None, f["id"]) for f in filas])
+    for f in filas:
+        registro.anotar("en_planta" if si else "salio_de_planta", usuario, "analista", (f["transporte_id"], f["transporte"]),
+                        patente=f["tractor"] or None, carga=f["carga"], base=f["base"])
+    return len(filas)
