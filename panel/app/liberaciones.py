@@ -140,16 +140,16 @@ def html_mail(r, intro, intro_html=None):
 def destinos(usuario=None):
     """(para, cc) de los avisos. Con usuario (un analista que solicita): su JRT, con copia a los analistas de ese JRT
     (él incluido). Sin usuario (detección automática): todos los JRT, con copia a sus analistas. Siempre se suman los
-    mails extra de ⚙ → ✉ Mail."""
+    mails extra de ⚙ → ✉ Mail. Si alguno está de vacaciones (Mi cuenta → quién me cubre), le llega también al que lo cubre."""
     yo = auth.datos(usuario) if usuario else None
     if yo and yo.get("rol") == "analista" and yo.get("jrt"):
         jefes = [j for j in auth.jrts() if j["usuario"] == yo["jrt"]]
     else:
         jefes = auth.jrts()
-    para = [j["mail"] for j in jefes if j.get("mail")] + mail.jrt()
-    cc = [a["mail"] for j in jefes for a in auth.analistas_de(j["usuario"]) if a.get("mail")]
-    if yo and yo.get("mail"):
-        cc.append(yo["mail"])
+    para = auth.mails_de(jefes) + mail.jrt()
+    cc = auth.mails_de([a for j in jefes for a in auth.analistas_de(j["usuario"])])
+    if yo:
+        cc += auth.mails_de([yo])
     vistos = set()
     uniq = lambda xs: [x for x in xs if not (x.lower() in vistos or vistos.add(x.lower()))]
     para = uniq(para)

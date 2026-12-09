@@ -6,7 +6,7 @@ from contextlib import closing
 
 import re
 
-from . import crono, db, logica, mail, registro
+from . import auth, crono, db, logica, mail, registro
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS incidencias (
@@ -68,7 +68,9 @@ def crear(cid, tipo, detalle, usuario, rol, nombre="", bloquear=()):
     texto = (f"Incidencia{' CON BLOQUEO' if fila['bloqueo'] else ''}: {tipo}\n" + (f"Se bloqueó: {fila['bloqueo']}\n" if fila["bloqueo"] else "")
              + "\n".join(f"{k}: {v or '—'}" for k, v in filas) + f"\n\nDetalle:\n{fila['detalle']}\n\nInformó: {nombre or usuario}")
     para = mail.admins()
-    err = mail.enviar(para, f"Incidencia{' con bloqueo' if fila['bloqueo'] else ''} carga {f['carga']} ({f['base']}): {tipo}", cuerpo, texto) if para else \
+    j = logica.jrt_de_base(f.get("base"))                # el JRT de la base (o quien lo cubra) en copia
+    cc = auth.mails_de([x for x in auth.jrts() if x["usuario"] == j]) if j else []
+    err = mail.enviar(para, f"Incidencia{' con bloqueo' if fila['bloqueo'] else ''} carga {f['carga']} ({f['base']}): {tipo}", cuerpo, texto, cc=cc) if para else \
         "No hay administradores con mail (⚙ → Usuarios)."
     estado_mail = err or f"enviado a {', '.join(para)}"
     with closing(db.con()) as c, c:

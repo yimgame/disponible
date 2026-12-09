@@ -135,9 +135,29 @@ def salir(req: Request):
     return r
 
 
+def _cuenta(req, u, msg=None, error=None, status=200):
+    return plantillas.TemplateResponse(req, "cuenta.html", {
+        "u": u, "msg": msg, "error": error, "yo": auth.datos(u["usuario"]), "candidatos": auth.candidatos_suplente(u["usuario"]),
+        "cubre_hoy": auth.suplente_activo(u["usuario"]), "hoy": db.hoy(),
+        "cubro_a": [x for x in auth.listar() if x["suplente"] == u["usuario"] and x["activo"]]}, status_code=status)
+
+
 @app.get(PREFIJO + "/cuenta", response_class=HTMLResponse)
-def cuenta(req: Request):
-    return plantillas.TemplateResponse(req, "cuenta.html", {"u": _requiere(req), "msg": None, "error": None})
+def cuenta(req: Request, msg: str = ""):
+    return _cuenta(req, _requiere(req), msg or None)
+
+
+@app.post(PREFIJO + "/cuenta/suplente", response_class=HTMLResponse)
+def cuenta_suplente(req: Request, suplente: str = Form(""), desde: str = Form(""), hasta: str = Form(""), quitar: str = Form("")):
+    _mismo_origen(req)
+    u = _requiere(req)
+    try:
+        auth.guardar_suplente(u["usuario"], "" if quitar else suplente, desde, hasta)
+    except ValueError as e:
+        return _cuenta(req, u, error=str(e), status=400)
+    registro.anotar("cambio_suplente", u["usuario"], u["rol"], None, suplente=None if quitar else (suplente or None),
+                    desde=desde or None, hasta=hasta or None)
+    return RedirectResponse(f"{PREFIJO}/cuenta?msg={quote('Listo: ' + ('ya no te cubre nadie.' if quitar or not suplente else 'quedó cargado quién te cubre.'))}", 303)
 
 
 @app.post(PREFIJO + "/cuenta", response_class=HTMLResponse)
@@ -146,7 +166,7 @@ def cuenta_post(req: Request, actual: str = Form(""), nueva: str = Form(""), rep
     u = _requiere(req)
     error = "Las contraseñas nuevas no coinciden." if nueva != repetir else auth.cambiar_clave(u["usuario"], actual, nueva)
     if error:
-        return plantillas.TemplateResponse(req, "cuenta.html", {"u": u, "msg": None, "error": error}, status_code=400)
+        return _cuenta(req, u, error=error, status=400)
     return RedirectResponse(PREFIJO + "/", 303)
 
 
@@ -342,7 +362,7 @@ def transportes_pagina(req: Request, msg: str = "", error: str = ""):
     u = _requiere(req)
     return plantillas.TemplateResponse(req, "transportes.html", {
         "u": u, "transportes": logica.transportes(), "maestro": logica.transportistas_del_maestro(),
-        "bases": logica.bases(), "msg": msg, "error": error})
+        "bases": logica.bases(), "jrts": auth.jrts(), "msg": msg, "error": error})
 
 
 @app.post(PREFIJO + "/transportes")
@@ -377,7 +397,9 @@ async def bases_post(req: Request):
     _requiere(req, "gestion")
     f = {k: str(v) for k, v in (await req.form()).items()}
     try:
-        logica.guardar_base(f.get("nombre"), f.get("tipo"), f.get("activo", "1") == "1", _int(f.get("id")))
+        if f.get("jrt") and f["jrt"] not in {j["usuario"] for j in auth.jrts()}:
+            raise logica.Error("Ese JRT no existe.")
+        logica.guardar_base(f.get("nombre"), f.get("tipo"), f.get("activo", "1") == "1", _int(f.get("id")), jrt=f.get("jrt") if "jrt" in f else None)
         msg = "Base guardada."
     except logica.Error as e:
         return RedirectResponse(f"{PREFIJO}/transportes?error={quote(str(e))}#bases", 303)

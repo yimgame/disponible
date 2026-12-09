@@ -3,8 +3,31 @@
 {% block contenido %}
 <div class="tarjeta angosta">
   <h1>Mi cuenta</h1>
+  {% if msg %}<p class="aviso">✔ {{ msg }}</p>{% endif %}
   {% if u.cambiar_clave %}<p class="aviso">Antes de seguir, elegí una contraseña nueva (mínimo 10 caracteres).</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
+
+  {% if not u.cambiar_clave and yo %}
+  <section class="card" id="vacaciones" style="margin-bottom:1rem">
+    <h2>🏖 Vacaciones: quién me cubre</h2>
+    <p class="suave">Mientras dure, los mails que te llegan a vos {% if yo.rol == 'jrt' %}(las <b>solicitudes de desbloqueo</b> de tus analistas){% else %}(las copias de Liberaciones){% endif %}
+      le llegan también a quien te cubre{% if yo.rol == 'jrt' %}, que las puede aprobar o rechazar desde Liberaciones. A un JRT lo cubre otro JRT o un administrador{% endif %}.
+      Sin fecha «hasta», queda hasta que lo saques.</p>
+    {% if cubre_hoy %}<p class="chip ok">Hoy te cubre <b>{{ cubre_hoy.nombre or cubre_hoy.usuario }}</b>{% if cubre_hoy.hasta %} hasta el {{ cubre_hoy.hasta[8:10] }}/{{ cubre_hoy.hasta[5:7] }}/{{ cubre_hoy.hasta[:4] }}{% endif %}{% if not cubre_hoy.mail %} — ⚠ no tiene mail cargado{% endif %}</p>
+    {% elif yo.suplente %}<p class="chip warn">Cargado: {{ yo.suplente }}{% if yo.suplente_desde %} desde el {{ yo.suplente_desde[8:10] }}/{{ yo.suplente_desde[5:7] }}{% endif %}{% if yo.suplente_hasta %} hasta el {{ yo.suplente_hasta[8:10] }}/{{ yo.suplente_hasta[5:7] }}{% endif %} (hoy no está activo)</p>{% endif %}
+    <form method="post" action="{{ P }}/cuenta/suplente" class="filtros">
+      <label>Me cubre <select name="suplente"><option value="">— nadie —</option>
+        {% for c in candidatos %}<option value="{{ c.usuario }}" {{ 'selected' if yo.suplente == c.usuario }}>{{ c.nombre or c.usuario }} · {{ {'admin': 'Administrador', 'jrt': 'JRT', 'analista': 'Analista'}[c.rol] }}{{ '' if c.mail else ' (sin mail)' }}</option>{% endfor %}</select></label>
+      <label>Desde <input type="date" name="desde" value="{{ yo.suplente_desde or '' }}"></label>
+      <label>Hasta <input type="date" name="hasta" value="{{ yo.suplente_hasta or '' }}"></label>
+      <button class="pri">Guardar</button>
+      {% if yo.suplente %}<button name="quitar" value="1">Ya volví (sacar)</button>{% endif %}
+    </form>
+    {% if cubro_a %}<p class="suave">Vos cubrís a: {% for x in cubro_a %}<b>{{ x.nombre or x.usuario }}</b>{% if x.suplente_hasta %} (hasta {{ x.suplente_hasta[8:10] }}/{{ x.suplente_hasta[5:7] }}){% endif %}{{ ', ' if not loop.last }}{% endfor %}</p>{% endif %}
+  </section>
+  {% endif %}
+
+  <h2>Cambiar mi contraseña</h2>
   <form method="post" action="{{ P }}/cuenta">
     <label>Contraseña actual<input name="actual" type="password" autocomplete="current-password" required></label>
     <label>Contraseña nueva<input name="nueva" type="password" autocomplete="new-password" minlength="10" required></label>

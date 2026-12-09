@@ -10,7 +10,7 @@
   {% endif %}
   <div class="tabla-scroll">
   <table>
-    <thead><tr><th>Usuario</th><th>Nombre</th><th>Mail</th><th>Rol</th><th>JRT <span class="suave">(de cada analista)</span></th><th></th><th>Estado</th><th>Último ingreso (UTC)</th><th></th></tr></thead>
+    <thead><tr><th>Usuario</th><th>Nombre</th><th>Mail</th><th>Rol</th><th>JRT <span class="suave">(de cada analista)</span></th><th>Lo cubre <span class="suave">(vacaciones)</span></th><th></th><th>Estado</th><th>Último ingreso (UTC)</th><th></th></tr></thead>
     <tbody>
     {% for x in usuarios %}
       {% set yo = x.usuario == u.usuario %}
@@ -22,6 +22,7 @@
         <td>{% if x.rol == 'analista' %}<select form="f-{{ loop.index }}" name="jrt"><option value="">— sin JRT —</option>
               {% for j in jrts %}<option value="{{ j.usuario }}" {{ 'selected' if x.jrt == j.usuario }}>{{ j.nombre or j.usuario }}{{ '' if j.mail else ' (sin mail)' }}</option>{% endfor %}</select>
             {% elif x.rol == 'jrt' %}<span class="suave">{% set n = usuarios | selectattr('jrt', 'equalto', x.usuario) | list %}{{ n | length }} analista(s)</span>{% endif %}</td>
+        <td class="suave">{% if x.suplente %}{{ x.suplente }}{% if x.suplente_desde or x.suplente_hasta %} · {{ (x.suplente_desde or '')[8:10] }}/{{ (x.suplente_desde or '')[5:7] }}{% if x.suplente_hasta %} → {{ x.suplente_hasta[8:10] }}/{{ x.suplente_hasta[5:7] }}{% endif %}{% endif %}{% endif %}</td>
         <td><form method="post" id="f-{{ loop.index }}"><input type="hidden" name="accion" value="datos"><input type="hidden" name="usuario" value="{{ x.usuario }}">
             <button class="chico">Guardar</button></form></td>
         <td>{{ 'Activo' if x.activo else 'Desactivado' }}</td><td>{{ x.ultimo_ingreso or '—' }}</td>

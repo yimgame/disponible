@@ -56,6 +56,9 @@ def iniciar():
             c.execute("ALTER TABLE usuarios ADD COLUMN mail TEXT")
         if "jrt" not in cols:                         # analista → usuario del JRT que le corresponde
             c.execute("ALTER TABLE usuarios ADD COLUMN jrt TEXT")
+        for col in ("suplente", "suplente_desde", "suplente_hasta"):   # 2026-12-09: quién lo cubre en vacaciones
+            if col not in cols:
+                c.execute(f"ALTER TABLE usuarios ADD COLUMN {col} TEXT")
         if "vista" not in cols:                       # preferencia de cada usuario: clasica | solapas
             c.execute("ALTER TABLE usuarios ADD COLUMN vista TEXT")
         if not c.execute("SELECT 1 FROM usuarios").fetchone():
@@ -129,7 +132,7 @@ def cambiar_clave(usuario, actual, nueva):
 
 def listar():
     with closing(con()) as c:
-        return c.execute("""SELECT usuario, nombre, admin, rol, activo, ultimo_ingreso, mail, jrt FROM usuarios
+        return c.execute("""SELECT usuario, nombre, admin, rol, activo, ultimo_ingreso, mail, jrt, suplente, suplente_desde, suplente_hasta FROM usuarios
                             ORDER BY usuario""").fetchall()
 
 
@@ -199,6 +202,62 @@ def guardar_datos(usuario, mail=None, jrt=None):
         c.execute("UPDATE usuarios SET mail=?, jrt=? WHERE usuario=?", (m, j if u["rol"] == "analista" else None, usuario))
 
 
+# ------------------------------------------------------------------ suplente (vacaciones)
+# Cada usuario elige quién lo cubre y desde / hasta cuándo. Mientras dure, los mails que le tocan a él también le
+# llegan al suplente (al JRT: las solicitudes de desbloqueo; al analista: las copias). Al JRT lo cubre otro JRT o un
+# administrador (tienen que poder aprobar); al analista, cualquier usuario activo.
+def candidatos_suplente(usuario):
+    yo = datos(usuario)
+    if not yo:
+        return []
+    roles = ("jrt", "admin") if yo["rol"] == "jrt" else ("jrt", "admin", "analista")
+    with closing(con()) as c:
+        return [dict(r) for r in c.execute(
+            f"SELECT usuario, nombre, rol, mail FROM usuarios WHERE activo=1 AND usuario<>? AND rol IN ({','.join('?' * len(roles))}) "
+            "ORDER BY nombre, usuario", (usuario, *roles))]
+
+
+def guardar_suplente(usuario, suplente, desde="", hasta=""):
+    """suplente '' = nadie. desde / hasta = AAAA-MM-DD (vacío = desde ya / hasta que lo saque)."""
+    s = (suplente or "").strip().lower() or None
+    desde, hasta = (desde or "").strip()[:10] or None, (hasta or "").strip()[:10] or None
+    for f in (desde, hasta):
+        if f and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", f):
+            raise ValueError("Revisá las fechas.")
+    if desde and hasta and hasta < desde:
+        raise ValueError("La fecha «hasta» es anterior a «desde».")
+    if s and s not in {x["usuario"] for x in candidatos_suplente(usuario)}:
+        raise ValueError("Ese usuario no puede cubrirte (a un JRT lo cubre otro JRT o un administrador).")
+    with closing(con()) as c, c:
+        c.execute("UPDATE usuarios SET suplente=?, suplente_desde=?, suplente_hasta=? WHERE usuario=?",
+                  (s, desde if s else None, hasta if s else None, usuario))
+
+
+def suplente_activo(usuario, hoy=None):
+    """El usuario que hoy cubre a `usuario` ({usuario, nombre, mail, desde, hasta}) o None."""
+    from . import db
+    hoy = hoy or db.hoy()
+    with closing(con()) as c:
+        r = c.execute("""SELECT s.usuario, s.nombre, s.mail, u.suplente_desde AS desde, u.suplente_hasta AS hasta
+                         FROM usuarios u JOIN usuarios s ON s.usuario = u.suplente AND s.activo = 1
+                         WHERE u.usuario=?""", (usuario,)).fetchone()
+    if not r or (r["desde"] and hoy < r["desde"]) or (r["hasta"] and hoy > r["hasta"]):
+        return None
+    return dict(r)
+
+
+def mails_de(usuarios):
+    """Mails de esos usuarios (dicts con usuario/mail) más los de quien los esté cubriendo hoy."""
+    salida = []
+    for x in usuarios:
+        if x.get("mail"):
+            salida.append(x["mail"])
+        s = suplente_activo(x["usuario"])
+        if s and s.get("mail"):
+            salida.append(s["mail"])
+    return salida
+
+
 def jrts():
     """Usuarios JRT activos: [{usuario, nombre, mail}]."""
     with closing(con()) as c:
@@ -212,7 +271,8 @@ def analistas_de(jrt):
 
 def datos(usuario):
     with closing(con()) as c:
-        r = c.execute("SELECT usuario, nombre, rol, mail, jrt FROM usuarios WHERE usuario=?", (usuario,)).fetchone()
+        r = c.execute("SELECT usuario, nombre, rol, mail, jrt, suplente, suplente_desde, suplente_hasta FROM usuarios WHERE usuario=?",
+                      (usuario,)).fetchone()
     return dict(r) if r else None
 
 

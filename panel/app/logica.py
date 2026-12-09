@@ -969,7 +969,7 @@ def bases(solo_activas=False):
     return [b for b in filas if b["activo"] or not solo_activas]
 
 
-def guardar_base(nombre, tipo=None, activo=1, bid=None, solo_si_no_existe=False):
+def guardar_base(nombre, tipo=None, activo=1, bid=None, solo_si_no_existe=False, jrt=None):
     nombre = _txt(nombre, 120)
     if len(nombre) < 2:
         raise Error("Poné el nombre de la base.")
@@ -983,6 +983,8 @@ def guardar_base(nombre, tipo=None, activo=1, bid=None, solo_si_no_existe=False)
             if ya and ya["id"] != bid:
                 raise Error("Ya hay una base con ese nombre.")
             c.execute("UPDATE bases SET nombre=?, tipo=?, activo=? WHERE id=?", (nombre, _txt(tipo, 40) or None, 1 if activo else 0, bid))
+            if jrt is not None:                  # JRT de la base ('' = ninguno)
+                c.execute("UPDATE bases SET jrt=? WHERE id=?", (_txt(jrt, 60).lower() or None, bid))
         elif ya:
             raise Error("Esa base ya existe.")
         else:
@@ -1149,3 +1151,10 @@ def analisis(desde, hasta, transporte_id=None):
             "serie": serie, "ranking": ranking, "bases": sorted(bases_.values(), key=lambda b: -b["asignadas"]),
             "horas": horas, "anticipacion": anticip, "ishikawa": ishikawa, "casos": casos,
             "efecto": "Disponible incompleto o no apto"}
+
+
+def jrt_de_base(base):
+    """Usuario JRT de la base (o None)."""
+    with closing(db.con()) as c:
+        r = c.execute("SELECT jrt FROM bases WHERE nombre=? COLLATE NOCASE", (base or "",)).fetchone()
+    return r["jrt"] if r and r["jrt"] else None
