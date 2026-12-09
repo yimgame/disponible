@@ -657,7 +657,14 @@ def asignar_transporte(cid, transporte_id, usuario):
         raise logica.Error("No existe ese transporte.")
     cambios = {"transporte_id": t["id"] if t else None, "transporte": t["nombre"] if t else None,
                "actualizado": db.ahora_iso(), "actualizado_por": usuario}
+    # sin transporte, o con OTRO transporte: la unidad / chofer del anterior (ej. lo que vino en la planilla) no sirve más
     if not t:
+        otro = True
+    elif f.get("transporte_id"):
+        otro = t["id"] != f["transporte_id"]
+    else:                                        # venía sin vincular (texto de la planilla): mismo nombre = mismo transporte
+        otro = bool(f.get("transporte")) and norm(f["transporte"]) != norm(t["nombre"]) and vincular_transporte(f["transporte"]) != t["id"]
+    if otro:
         cambios.update({k: None for k in UNIDAD})
     with closing(db.con()) as c, c:
         c.execute(f"UPDATE crono SET {', '.join(k + '=?' for k in cambios)} WHERE id=?", [*cambios.values(), cid])
@@ -667,6 +674,8 @@ def asignar_transporte(cid, transporte_id, usuario):
     registro.anotar("asigno_carga_transporte" if t else "quito_carga_transporte", usuario, "analista",
                     t or (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
                     anterior=f["transporte"] if t and f["transporte"] and f["transporte_id"] != t["id"] else None,
+                    unidad_anterior=" + ".join(x for x in (f.get("tractor"), f.get("semi")) if x and x.strip() not in ("-", "--")) if otro and f.get("tractor") else None,
+                    chofer_anterior=f.get("chofer") if otro and f.get("chofer") else None,
                     cross=", ".join(cross) or None)
     return obtener(cid)
 
