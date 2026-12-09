@@ -300,15 +300,11 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
                                                 and f["transporte"].strip() not in ("-", "--")})}}
 
 
-def del_transporte(transporte_id, dias_atras=3, dias_adelante=10):
-    """Lo que ve el transporte en su link: solo sus cargas."""
-    # Las pendientes (no facturadas) se ven aunque la fecha de carga ya haya pasado: siguen en el crono hasta que se
-    # facturan o van al Histórico. Las facturadas, solo las de los últimos días.
-    hoy = date.fromisoformat(db.hoy())
-    corte = (hoy - timedelta(days=dias_atras)).isoformat()
-    filas = listar(None, (hoy - timedelta(days=90)).isoformat(), (hoy + timedelta(days=dias_adelante)).isoformat(),
-                   transporte_id=transporte_id, sin_fecha=False)["filas"]
-    return [f for f in filas if not f["facturada"] or (f["fecha_p_iso"] or "") >= corte]
+def del_transporte(transporte_id):
+    """Lo que ve el transporte en su link: TODAS sus cargas del crono, facturadas o no, sin importar la fecha.
+    Solo desaparecen cuando el analista las manda al Histórico (una facturada puede re-turnarse, o no haber cargado
+    y salir de nuevo con el mismo transporte)."""
+    return listar(None, "2000-01-01", "2100-12-31", transporte_id=transporte_id, sin_fecha=True)["filas"]
 
 
 # ------------------------------------------------------------------ cross docking (2026-12-08)

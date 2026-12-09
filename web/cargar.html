@@ -451,9 +451,9 @@ async function cargarCrono() {
     if (!r.ok || !d.ok) throw new Error(d.error || d.detail || 'No se pudo leer el crono');
     CRONO = d.filas; COLS_CRONO = d.columnas || [];
     const n = CRONO.filter((f) => !f.facturada).length;
-    $('n-crono').textContent = n; $('n-crono').hidden = !n;
+    $('n-crono').textContent = n; $('n-crono').hidden = !n; $('n-crono').style.display = n ? '' : 'none';   // = las que faltan facturar
     $('b-excel-crono').hidden = !CRONO.length;
-    $('crono-sub').textContent = CRONO.length ? `${CRONO.length} carga(s) de los últimos días y las próximas. Lo que cambie tu analista se ve acá.`
+    $('crono-sub').textContent = CRONO.length ? `${CRONO.length} carga(s) en el crono. Lo que cambie tu analista se ve acá; salen de esta lista cuando se pasan al histórico.`
       : 'Todavía no tenés cargas asignadas. Cuando tu analista te asigne una, aparece acá.';
     let dia = '';
     $('crono-lista').innerHTML = CRONO.map((f) => {
