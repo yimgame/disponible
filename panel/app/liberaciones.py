@@ -293,3 +293,22 @@ def al_reconsultar(mov_id, sigue_bloqueado):
                          WHERE movimiento_id=? AND estado IN ('pendiente', 'solicitada')""", (db.ahora_iso(), mov_id))
     except Exception as e:                       # noqa: BLE001
         print(f"[liberaciones] reconsulta {mov_id}: {e}", flush=True)
+
+
+# ------------------------------------------------------------------ marcas para el crono (2026-12-09)
+def marcas(dias=30):
+    """{"pat": {PATENTE: {...}}, "dni": {DNI: {...}}} con la ÚLTIMA liberación de cada patente / chofer de los últimos días:
+    estado pendiente / solicitada / rechazada (rojo) o aprobada / sin_bloqueo (verde)."""
+    from datetime import date, timedelta
+    desde = (date.fromisoformat(db.hoy()) - timedelta(days=dias)).isoformat()
+    pat, dni = {}, {}
+    with closing(db.con()) as c:
+        for r in c.execute("SELECT id, patentes, chofer_dni, estado, resuelta_por FROM liberaciones WHERE creado >= ? ORDER BY creado, id", (desde,)):
+            m = {"id": r["id"], "estado": r["estado"], "txt": ESTADOS.get(r["estado"], r["estado"]), "por": r["resuelta_por"]}
+            for p in (r["patentes"] or "").split("+"):
+                p = logica.norm_patente(p)
+                if p:
+                    pat[p] = m
+            if r["chofer_dni"]:
+                dni[logica.norm_dni(r["chofer_dni"])] = m
+    return {"pat": pat, "dni": dni}

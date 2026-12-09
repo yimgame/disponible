@@ -491,10 +491,17 @@ def api_crono(req: Request, base: str = "", desde: str = "", hasta: str = "", es
               transporte_id: str = ""):
     _requiere(req)
     try:
-        return crono.listar(base or None, _fecha(desde) if desde else None, _fecha(hasta) if hasta else None,
-                            _int(transporte_id) or None, estado, texto)
+        d = crono.listar(base or None, _fecha(desde) if desde else None, _fecha(hasta) if hasta else None,
+                         _int(transporte_id) or None, estado, texto)
     except (logica.Error, ValueError) as e:
         return _err(e)
+    m = liberaciones.marcas()                  # unidad / chofer con liberación: rojo pendiente, verde aprobada
+    for f in d["filas"]:
+        lib = {k: m["pat"].get(logica.norm_patente(f.get(k))) for k in ("tractor", "semi") if f.get(k)}
+        if f.get("dni"):
+            lib["dni"] = lib["chofer"] = m["dni"].get(logica.norm_dni(f["dni"]))
+        f["lib"] = {k: v for k, v in lib.items() if v}
+    return d
 
 
 @app.post(PREFIJO + "/api/crono/importar")

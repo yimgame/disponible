@@ -445,6 +445,13 @@ function tab(t) {
   if (t === 'crono') cargarCrono();
 }
 document.querySelectorAll('.tabs button').forEach((b) => b.onclick = () => tab(b.dataset.tab));
+// el crono del transporte se actualiza solo cada 60 s (lo que cambia el analista), salvo que esté editando algo
+setInterval(() => {
+  const a = document.activeElement;
+  if (document.hidden || !document.body.classList.contains('tab-crono') || document.querySelector('dialog[open]')
+      || (a && ['INPUT', 'SELECT', 'TEXTAREA'].includes(a.tagName))) return;
+  cargarCrono();
+}, 60000);
 async function cargarCrono() {
   try {
     const r = await fetch(API + '/crono'); const d = await r.json();

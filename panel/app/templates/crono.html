@@ -153,6 +153,8 @@
 .crono-tabla td.cli { white-space: normal; min-width: 16rem; }
 tr.facturada td { background: color-mix(in srgb, var(--refri) 16%, var(--card)); }
 tr.sin-asignar td.tte { color: var(--bad); font-weight: 700; }
+td.lib-pend { background: var(--bad-bg) !important; } td.lib-pend a { color: var(--bad); font-weight: 800; text-decoration: none; }
+td.lib-ok { background: var(--ok-bg) !important; } td.lib-ok a { color: var(--ok); font-weight: 800; text-decoration: none; }
 td.tte .chip { font-size: .72rem; }
 .acc-fila { display: flex; gap: .25rem; } .acc-fila button { padding: .15rem .45rem; font-size: .78rem; }
 #d-asignar { width: min(64rem, calc(100vw - 32px)); } #a-lista td:first-child { min-width: 15rem; } #a-lista td:last-child { white-space: nowrap; }
@@ -204,13 +206,14 @@ document.querySelectorAll(".rap button").forEach((b) => b.onclick = () => {
 $("f-txt").onkeydown = (e) => { if (e.key === "Enter") ver(); };
 $("btn-ver").onclick = ver;
 
-async function ver() {
-  estado("cargando…");
+async function ver(solo) {             // solo = actualización automática: sin «cargando…» y sin perder lo marcado
+  if (!solo) estado("cargando…");
   try {
     const q = new URLSearchParams({ base: $("f-base").value, desde: $("desde").value, hasta: $("hasta").value,
                                     estado: $("f-estado").value, texto: $("f-txt").value, transporte_id: $("f-tte").value });
     const d = await api("/api/crono?" + q);
-    FILAS = d.filas; SEL.clear();
+    FILAS = d.filas;
+    if (solo) { const ids = new Set(FILAS.map((f) => f.id)); SEL = new Set([...SEL].filter((x) => ids.has(x))); } else SEL.clear();
     $("k-c").textContent = d.resumen.cargas; $("k-s").textContent = d.resumen.sin_asignar;
     $("k-a").textContent = d.resumen.asignadas; $("k-f").textContent = d.resumen.facturadas; $("k-u").textContent = d.resumen.sin_unidad;
     const sv = d.resumen.sin_vincular;
@@ -248,6 +251,11 @@ function pintar() {
       }
       if (c.campo === "carga" && f.cross && f.cross.length)   // cross docking: la misma carga en varias bases
         return `<td class="nw">${esc(v)} <span class="chip warn" title="Cross docking — carga en: ${esc(f.cross.map((x) => `${x.base} ${x.fecha_p || ""} ${x.hora_p || ""}`).join(" → "))}">🔀 CROSS ${f.cross.findIndex((x) => x.id === f.id) + 1}/${f.cross.length}</span></td>`;
+      const lib = f.lib && f.lib[c.campo];
+      if (lib && !vacia(v)) {                  // liberación: rojo pendiente / rechazada, verde aprobada
+        const ok = ["aprobada", "sin_bloqueo"].includes(lib.estado);
+        return `<td class="${ok ? "lib-ok" : "lib-pend"}" title="Liberación #${lib.id}: ${esc(lib.txt)}${lib.por ? " (" + esc(lib.por) + ")" : ""}"><a href="${P}/liberaciones?id=${lib.id}" target="_blank" rel="noopener">${ok ? "✔" : "⛔"} ${esc(v)}</a></td>`;
+      }
       return `<td class="${c.campo === "cliente" ? "cli" : ""}" title="${esc(v)}">${esc(v)}</td>`;
     }).join("");
     return `<tr class="${f.facturada ? "facturada" : ""} ${vacia(f.transporte) && !f.facturada ? "sin-asignar" : ""}" data-id="${f.id}">
@@ -255,6 +263,16 @@ function pintar() {
   }).join("");
   $("n-sel").textContent = SEL.size;
 }
+
+// Se actualiza solo cada 30 s (lo que cambian otros analistas, los transportes desde su link, las liberaciones),
+// salvo que estés escribiendo, con un diálogo o un filtro abierto, o con la pestaña oculta.
+function ocupado() {
+  const a = document.activeElement;
+  return document.hidden || document.querySelector("dialog[open]") || document.querySelector(".ft-pop") ||
+    (a && ["INPUT", "TEXTAREA", "SELECT"].includes(a.tagName) && a.type !== "checkbox");
+}
+setInterval(() => { if (!ocupado()) ver(true); }, 30000);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) ver(true); });
 
 // ------------------------------------------------------------------ selección y lote
 $("t-crono").addEventListener("change", (e) => {
