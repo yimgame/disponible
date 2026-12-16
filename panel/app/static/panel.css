@@ -139,3 +139,6 @@ body.vista-solapas [data-solapa].activa { border-top-left-radius: 0; }
 .tema-sel { display: flex; gap: .25rem; padding: .2rem .6rem .4rem; }
 .tema-sel button { flex: 1; padding: .35rem .4rem; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; font-size: .8rem; font-weight: 600; cursor: pointer; }
 .tema-sel button[aria-pressed="true"] { background: var(--accent); color: var(--accent-fg); border-color: var(--accent); }
+
+/* Difusiones: el globito del menú y el «Cancelar edición» respetan [hidden] (las clases les ponen display) */
+#n-dif[hidden], .dif-form [hidden] { display: none !important; }

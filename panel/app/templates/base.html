@@ -7,7 +7,7 @@
 <title>{% block titulo %}Disponible de unidades{% endblock %}</title>
 <script>/* tema elegido por la persona (☀ claro / 🌙 oscuro / automático = el del sistema); se guarda en este navegador */
 try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-<link rel="stylesheet" href="{{ P }}/static/panel.css?v=7">
+<link rel="stylesheet" href="{{ P }}/static/panel.css?v=8">
 </head>
 <body>
 <header class="barra">
@@ -18,6 +18,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
     <a href="{{ P }}/crono">📋 Crono</a>
     <a href="{{ P }}/historico" title="Cargas ya despachadas">📦 Histórico</a>
     <a href="{{ P }}/custodias" title="Qué cargas salieron con custodia y con qué empresa">🛡 Custodias</a>
+    {% if 'gestion' in u.puede %}<a href="{{ P }}/difusiones" title="Pedidos especiales que ven todos los transportes en su link">📢 Difusiones <span class="chip" id="n-dif" hidden></span></a>{% endif %}
     {% if 'gestion' in u.puede %}<a href="{{ P }}/liberaciones" title="Solicitudes de desbloqueo">🔓 Liberaciones</a>{% endif %}
     <a href="{{ P }}/registro" title="Quién hizo qué y cuándo">🕘 Registro</a>
     <a href="{{ P }}/analisis">Análisis</a>
@@ -58,6 +59,13 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
     try { t ? localStorage.setItem("disp_tema", t) : localStorage.removeItem("disp_tema"); } catch (e) {}
     marcar(); window.dispatchEvent(new Event("tema")); });
   marcar(); })();
+// 📢 Difusiones: globito con las respuestas nuevas de los transportes (sin refrescar)
+(() => { const n = document.getElementById("n-dif"); if (!n || location.pathname.endsWith("/difusiones")) return;
+  const mirar = async () => { if (document.hidden) return;
+    let desde = ""; try { desde = localStorage.getItem("dif_visto") || ""; } catch (e) {}
+    try { const r = await fetch("{{ P }}/api/difusiones/nuevas?desde=" + encodeURIComponent(desde), { credentials: "same-origin" }); const d = await r.json();
+      n.hidden = !(d.ok && d.n); n.textContent = d.n ? "🙋 " + d.n : ""; n.className = "chip ok"; n.title = d.n + " respuesta(s) nueva(s)"; } catch (e) {} };
+  mirar(); setInterval(mirar, 60000); })();
 // cerrar el menú del usuario al tocar afuera o con Escape
 (() => { const m = document.getElementById("menu-usuario"); if (!m) return;
   document.addEventListener("click", (e) => { if (m.open && !m.contains(e.target)) m.open = false; });

@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, choferes, crono, custodias, db, gcg_api, incidencias, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, custodias, db, difusiones, gcg_api, incidencias, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -44,6 +44,7 @@ def _inicio():
     liberaciones.iniciar()
     incidencias.iniciar()
     custodias.iniciar()
+    difusiones.iniciar()
     secretos.iniciar()
     auth.iniciar()
     respaldo.iniciar()
@@ -1083,6 +1084,56 @@ async def api_liberacion_accion(req: Request, lid: int, accion: str):
     return {"ok": True, "fila": r}
 
 
+# ------------------------------------------------------------------ Difusiones: pedidos especiales a TODOS los transportes
+@app.get(PREFIJO + "/difusiones", response_class=HTMLResponse)
+def difusiones_pagina(req: Request):
+    u = _requiere(req, "gestion")
+    return plantillas.TemplateResponse(req, "difusiones.html", {
+        "u": u, "hoy": db.hoy(), "vence": (date.fromisoformat(db.hoy()) + timedelta(days=difusiones.DIAS_DEFECTO)).isoformat(),
+        "bases": [b["nombre"] for b in logica.bases(solo_activas=True)], "mail_activo": mail.config()["activo"]})
+
+
+@app.get(PREFIJO + "/api/difusiones")
+def api_difusiones(req: Request, estado: str = "vigentes", texto: str = ""):
+    u = _requiere(req, "gestion")
+    return {"ok": True, "filas": difusiones.listar(estado, texto.strip()), "yo": u["usuario"], "puede_todo": u["rol"] in ("admin", "jrt")}
+
+
+@app.get(PREFIJO + "/api/difusiones/nuevas")
+def api_difusiones_nuevas(req: Request, desde: str = ""):
+    _requiere(req, "gestion")
+    return {"ok": True, "n": difusiones.contar_nuevas(desde), "ahora": db.ahora_iso()}
+
+
+@app.post(PREFIJO + "/api/difusiones")
+async def api_difusion_publicar(req: Request):
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    try:
+        did = difusiones.publicar(u["usuario"], u.get("nombre"), b.get("titulo"), b.get("detalle"), b.get("vence", ""), b.get("base", ""))
+    except ValueError as e:
+        return _err(e)
+    return {"ok": True, "id": did}
+
+
+@app.post(PREFIJO + "/api/difusiones/{did}/{accion}")
+async def api_difusion_accion(req: Request, did: int, accion: str):
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json() if (await req.body()) else {}
+    try:
+        if accion == "editar":
+            difusiones.editar(did, u, b.get("titulo"), b.get("detalle"), b.get("vence", ""), b.get("base", ""))
+        elif accion in ("cerrar", "reabrir"):
+            difusiones.cerrar(did, u, reabrir=accion == "reabrir")
+        else:
+            raise HTTPException(404)
+    except ValueError as e:
+        return _err(e)
+    return {"ok": True}
+
+
 # ------------------------------------------------------------------ Mail (SMTP) y envío del crono a los transportes
 @app.get(PREFIJO + "/mail", response_class=HTMLResponse)
 def mail_pagina(req: Request, msg: str = "", error: str = ""):
@@ -1203,6 +1254,23 @@ def _mio(t):
 @app.get(PREFIJO + "/publico/t/{token}")
 def publico_mio(token: str):
     return _mio(_transporte_token(token))
+
+
+@app.get(PREFIJO + "/publico/t/{token}/difusiones")
+def publico_difusiones(token: str):
+    t = _transporte_token(token)
+    return {"ok": True, "filas": difusiones.para_transporte(t)}
+
+
+@app.post(PREFIJO + "/publico/t/{token}/difusiones/{did}")
+async def publico_difusion_responder(token: str, did: int, req: Request):
+    t = _transporte_token(token)
+    b = await req.json() if (await req.body()) else {}
+    try:
+        difusiones.responder(did, t, b.get("patente", ""), b.get("texto", ""), retirar=bool(b.get("retirar")))
+    except ValueError as e:
+        return _err(e)
+    return {"ok": True}
 
 
 @app.get(PREFIJO + "/publico/t/{token}/alertas")
