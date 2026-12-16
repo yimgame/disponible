@@ -1111,7 +1111,8 @@ async def api_difusion_publicar(req: Request):
     u = _requiere(req, "gestion")
     b = await req.json()
     try:
-        did = difusiones.publicar(u["usuario"], u.get("nombre"), b.get("titulo"), b.get("detalle"), b.get("vence", ""), b.get("base", ""))
+        did = difusiones.publicar(u["usuario"], u.get("nombre"), b.get("titulo"), b.get("detalle"), b.get("vence", ""), b.get("base", ""),
+                                  b.get("cupo"))
     except ValueError as e:
         return _err(e)
     return {"ok": True, "id": did}
@@ -1124,7 +1125,7 @@ async def api_difusion_accion(req: Request, did: int, accion: str):
     b = await req.json() if (await req.body()) else {}
     try:
         if accion == "editar":
-            difusiones.editar(did, u, b.get("titulo"), b.get("detalle"), b.get("vence", ""), b.get("base", ""))
+            difusiones.editar(did, u, b.get("titulo"), b.get("detalle"), b.get("vence", ""), b.get("base", ""), b.get("cupo"))
         elif accion in ("cerrar", "reabrir"):
             difusiones.cerrar(did, u, reabrir=accion == "reabrir")
         else:
@@ -1248,6 +1249,7 @@ def _mio(t):
                                               WHERE nro_proveedor=? ORDER BY patente""", (t["nro_proveedor"] or "-",))]
     return {"ok": True, "transporte": t["nombre"], "tipo": t.get("tipo") or "transporte", "fecha": e["fecha"], "cuota": t["cuota_dia"],
             "estado": e["transportes"][0] if e["transportes"] else None, "filas": e["filas"], "unidades": unis,
+            "extra_difusiones": difusiones.extra_de(t["id"]),
             **logica.recientes(t["id"])}
 
 
@@ -1267,10 +1269,11 @@ async def publico_difusion_responder(token: str, did: int, req: Request):
     t = _transporte_token(token)
     b = await req.json() if (await req.body()) else {}
     try:
-        difusiones.responder(did, t, b.get("patente", ""), b.get("texto", ""), retirar=bool(b.get("retirar")))
+        r = difusiones.responder(did, t, b.get("patente", ""), b.get("texto", ""), b.get("patente2", ""), b.get("dni", ""),
+                                 retirar=bool(b.get("retirar")), rid=_int(b.get("rid")))
     except ValueError as e:
         return _err(e)
-    return {"ok": True}
+    return {"ok": True, **(r or {})}
 
 
 @app.get(PREFIJO + "/publico/t/{token}/alertas")

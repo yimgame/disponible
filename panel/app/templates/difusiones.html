@@ -5,7 +5,9 @@
     <div><h1>📢 Difusiones — pedidos especiales a todos los transportes</h1>
     <p class="sub">Para lo que no es una carga del crono: «necesito 2 refris para Mendoza el jueves», «busco un chasis para un viaje a Rosario»…
       Lo que publicás lo ven <b>todos los transportes</b> arriba de todo cuando abren su link del disponible, y te responden con
-      <b>🙋 Tengo unidad</b> (patente y comentario). Cada transporte ve solo su respuesta, no la de los otros.
+      <b>🙋 Tengo unidad</b> (patente y comentario). Con <b>cantidad de unidades</b>, ponen la unidad (se controla como en el disponible) y
+      los primeros que llenan el cupo quedan: se <b>cierra sola</b>. Esas unidades son <b>extra</b>, no cuentan para la cuota del transporte.
+      Cada transporte ve solo su respuesta, no la de los otros.
       {% if mail_activo %}Cada respuesta te llega también por mail.{% else %}<span class="chip warn">El mail no está configurado: las respuestas se ven solo acá.</span>{% endif %}</p></div>
   </header>
 
@@ -16,6 +18,8 @@
       <label class="ancho">Detalle <textarea id="d-detalle" maxlength="2000" rows="4" placeholder="Qué se necesita: tipo de unidad, pallets, origen → destino, día y hora de carga, a quién contactar…"></textarea></label>
       <label>Base <span class="suave">(opcional)</span><select id="d-base"><option value="">—</option>{% for b in bases %}<option>{{ b }}</option>{% endfor %}</select></label>
       <label>Vigente hasta <input type="date" id="d-vence" min="{{ hoy }}" value="{{ vence }}"></label>
+      <label title="Si ponés un número, los transportes PONEN la unidad (con el control de GCG / bloqueos del disponible) y cuando se llena el cupo se cierra sola. Son extra: no cuentan para la cuota del transporte.">Cantidad de unidades <span class="suave">(opcional)</span>
+        <input type="number" id="d-cupo" min="1" max="200" placeholder="ej. 4 — vacío: sin número fijo"></label>
       <div class="bots">
         <button type="submit" class="pri" id="d-ok">📢 Publicar a todos los transportes</button>
         <button type="button" id="d-cancelar" hidden>Cancelar edición</button>
@@ -49,6 +53,8 @@
 .dif table { width: 100%; }
 .dif td.pat { font-family: var(--mono, monospace); font-weight: 700; white-space: nowrap; }
 .dif tr.retirada td { opacity: .5; text-decoration: line-through; }
+.dif small.aviso-gcg { color: var(--warn, #8a5a00); }
+.dif.completa { border-left-color: var(--ok, #1f6f4a); }
 .dif tr.nueva td { background: color-mix(in srgb, var(--ok, #1f6f4a) 14%, transparent); }
 </style>
 <script>
@@ -74,18 +80,20 @@ function tarjeta(f) {
   const filas = resp.map((r) => {
     const cuando = r.actualizado || r.creado, nueva = !r.retirada && (!VISTO[f.id] || cuando > VISTO[f.id]);
     return `<tr class="${r.retirada ? "retirada" : nueva ? "nueva" : ""}"><td><b>${esc(r.transporte)}</b>${nueva ? ' <span class="chip ok">nueva</span>' : ""}${r.retirada ? ' <span class="chip na">la retiró</span>' : ""}</td>
-      <td class="pat">${esc(r.patente || "—")}</td><td>${esc(r.texto || "")}</td><td class="suave">${fh(cuando)}${r.actualizado ? " (cambió)" : ""}</td></tr>`; }).join("");
-  return `<section class="card dif ${f.vigente ? "" : "cerrada"} ${FOCO == f.id ? "foco" : ""}" id="d${f.id}">
+      <td class="pat">${esc([r.patente, r.patente2].filter(Boolean).join(" + ") || "—")}</td>${f.cupo ? `<td>${esc(r.chofer_nombre || (r.chofer_dni ? "DNI " + r.chofer_dni : ""))}</td>` : ""}
+      <td>${esc(r.texto || "")}${r.avisos ? `<br><small class="aviso-gcg">⚠ ${esc(r.avisos)}</small>` : ""}</td><td class="suave">${fh(cuando)}${r.actualizado ? " (cambió)" : ""}</td></tr>`; }).join("");
+  return `<section class="card dif ${f.completa ? "completa" : f.vigente ? "" : "cerrada"} ${FOCO == f.id ? "foco" : ""}" id="d${f.id}">
     <div class="t"><h3>📢 ${esc(f.titulo)}</h3>
-      <span>${f.vigente ? `<span class="chip ok">vigente hasta ${fd(f.vence)}</span>` : f.cerrada ? '<span class="chip na">cerrada</span>' : `<span class="chip na">venció ${fd(f.vence)}</span>`}
+      <span>${f.cupo ? `<span class="chip ${f.n_respuestas >= f.cupo ? "ok" : "warn"}">🚛 ${f.n_respuestas}/${f.cupo} unidades</span> ` : ""}
+      ${f.completa ? '<span class="chip ok">✅ cupo completo · se cerró sola</span>' : f.vigente ? `<span class="chip ok">vigente hasta ${fd(f.vence)}</span>` : f.cerrada ? '<span class="chip na">cerrada</span>' : `<span class="chip na">venció ${fd(f.vence)}</span>`}
       ${f.base ? `<span class="chip">${esc(f.base)}</span>` : ""}</span></div>
     ${f.detalle ? `<p class="det">${esc(f.detalle)}</p>` : ""}
     <p class="suave" style="margin:0">Publicó <b>${esc(f.autor || f.usuario)}</b> el ${fh(f.creado)}${f.editada ? " · editada " + fh(f.editada) : ""}
       · 👀 la vieron <b>${f.vistas}</b> de ${f.transportes} transportes · 🙋 <b>${f.n_respuestas}</b> respuesta(s)</p>
-    ${resp.length ? `<div class="tabla-scroll"><table><thead><tr><th>Transporte</th><th>Unidad</th><th>Comentario</th><th>Cuándo</th></tr></thead><tbody>${filas}</tbody></table></div>`
+    ${resp.length ? `<div class="tabla-scroll"><table><thead><tr><th>Transporte</th><th>Unidad</th>${f.cupo ? "<th>Chofer</th>" : ""}<th>Comentario</th><th>Cuándo</th></tr></thead><tbody>${filas}</tbody></table></div>`
       : '<p class="suave" style="margin:0">Todavía no respondió nadie.</p>'}
     ${mia ? `<div class="acc">${f.vigente ? `<button type="button" data-ed="${f.id}">✏ Editar</button><button type="button" data-acc="cerrar" data-id="${f.id}">✔ Cerrar (ya se cubrió)</button>`
-      : `<button type="button" data-acc="reabrir" data-id="${f.id}">↺ Reabrir</button>`}</div>` : ""}
+      : f.completa ? `<button type="button" data-ed="${f.id}">✏ Editar (subir la cantidad la reabre)</button>` : `<button type="button" data-acc="reabrir" data-id="${f.id}">↺ Reabrir</button>`}</div>` : ""}
   </section>`;
 }
 async function ver() {
@@ -111,7 +119,7 @@ function limpiarForm() {
 }
 $("f-nueva").onsubmit = async (e) => {
   e.preventDefault();
-  const cuerpo = { titulo: $("d-titulo").value, detalle: $("d-detalle").value, base: $("d-base").value, vence: $("d-vence").value };
+  const cuerpo = { titulo: $("d-titulo").value, detalle: $("d-detalle").value, base: $("d-base").value, vence: $("d-vence").value, cupo: $("d-cupo").value };
   if (!EDITA && !confirm("Lo van a ver TODOS los transportes en su link. ¿Publicar?")) return;
   $("d-ok").disabled = true;
   try {
@@ -125,7 +133,7 @@ $("lista").addEventListener("click", async (e) => {
   const b = e.target.closest("button"); if (!b) return;
   if (b.dataset.ed) {
     const f = FILAS.find((x) => String(x.id) === b.dataset.ed); if (!f) return;
-    EDITA = f.id; $("d-titulo").value = f.titulo; $("d-detalle").value = f.detalle || ""; $("d-base").value = f.base || ""; $("d-vence").value = f.vence;
+    EDITA = f.id; $("d-titulo").value = f.titulo; $("d-detalle").value = f.detalle || ""; $("d-base").value = f.base || ""; $("d-vence").value = f.vence; $("d-cupo").value = f.cupo || "";
     $("f-titulo-h").textContent = "Editar difusión"; $("d-ok").textContent = "💾 Guardar cambios"; $("d-cancelar").hidden = false;
     $("f-nueva").scrollIntoView({ block: "start" }); $("d-titulo").focus();
   } else if (b.dataset.acc) {

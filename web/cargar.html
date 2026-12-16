@@ -25,6 +25,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
     border-radius: 999px; padding: .3rem .6rem; font-size: 1rem; cursor: pointer; }
   header { position: relative; padding-right: 3rem; }
   * { box-sizing: border-box; }
+  [hidden] { display: none !important; }   /* que .card / .tabs (display: grid) no le ganen al atributo hidden */
   body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.4 var(--sans); }
   main { max-width: 34rem; margin: 0 auto; padding: 1rem 16px 3rem; display: grid; gap: 1rem; }
   header h1 { margin: 0; font-size: 1.5rem; letter-spacing: -0.01em; }
@@ -145,6 +146,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
   .dif h3 { margin: 0; font-size: 1.05rem; }
   .dif .det { margin: 0; white-space: pre-wrap; font-size: .95rem; }
   .dif .meta { color: var(--muted); font-size: .8rem; }
+  .dif .cupo { font-weight: 700; color: var(--warn); } .dif .cupo.ok { color: var(--accent); }
   .dif .mia { background: var(--ok-bg); border-radius: 8px; padding: .45rem .6rem; font-size: .9rem; }
   .dif form { display: grid; gap: .45rem; }
   .dif form input, .dif form textarea { width: 100%; padding: .6rem; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); font: inherit; }
@@ -261,6 +263,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
       <div class="s"><b id="t-s">0</b><small>seco · <span id="t-sp">0</span> pl</small></div>
     </div>
     <p class="cuota" id="cuota" hidden></p>
+    <p class="hint" id="extra-dif" hidden></p>
     <ul id="lista"></ul>
   </section>
 </main>
@@ -351,6 +354,8 @@ function pintar(d) {
   const cargadas = disp.length + usadas.length;
   if (d.cuota) { $('cuota').hidden = false; const f = Math.max(0, d.cuota - cargadas);
     $('cuota').textContent = f ? `Cuota del día: ${cargadas} de ${d.cuota} — faltan ${f}` : `Cuota del día cumplida: ${cargadas} de ${d.cuota} ✔`; }
+  $('extra-dif').hidden = !d.extra_difusiones;
+  $('extra-dif').textContent = d.extra_difusiones ? `➕ Además tenés ${d.extra_difusiones} unidad(es) puesta(s) en pedidos especiales: son extra, no cuentan para la cuota.` : '';
   $('lista').innerHTML = d.filas.length ? d.filas.map(a => a.estado === 'usada'
       ? `<li class="usada"><span class="pat">${(a.equipo && a.equipo.length ? a.equipo.map(e => esc(e.patente)) : [esc(a.patente)]).join(' + ')}</span><span class="tag ${a.tipo}">${a.tipo}</span><span class="det">${a.pallets} pl${a.uso ? ' → ' + esc(a.uso.destino || '') + (a.uso.viaje ? ' · carga ' + esc(a.uso.viaje) : '') : ''}</span><span class="usado">✔ asignada</span></li>`
       : `<li class="carga"><div class="top"><span class="pat">${(a.equipo && a.equipo.length ? a.equipo.map(e => esc(e.patente)) : [esc(a.patente)]).join(' + ')}</span><span class="tag ${a.tipo}">${a.tipo}</span>
@@ -748,18 +753,34 @@ $('lista').addEventListener('change', (e) => {
 let DIF = [], DIF_ABIERTO = null;
 function pintarDif() {
   $('difusiones').hidden = !DIF.length;
-  $('dif-lista').innerHTML = DIF.map(f => `<article class="dif ${f.mia ? 'resp' : ''}" data-dif="${f.id}">
+  const fecha = v => v.split('-').reverse().join('/');
+  const formCupo = f => `<form data-dif-form="${f.id}" data-cupo="1">
+      <div class="dos"><label>Unidad 1 · Tractor / chasis<input name="patente" class="pat-in" list="mis-unidades" maxlength="10" placeholder="AB123CD" required></label>
+      <label>Unidad 2 · Semi <span class="hint">opcional</span><input name="patente2" class="pat-in" list="mis-remolques" maxlength="10" placeholder="AC456EF"></label></div>
+      <label>DNI del chofer <span class="hint">opcional</span><input name="dni" type="tel" inputmode="numeric" maxlength="12" list="mis-choferes"></label>
+      <label>Comentario <span class="hint">opcional</span><textarea name="texto" rows="2" maxlength="500"></textarea></label>
+      <p class="hint" style="margin:0">Se controla como en el disponible (que sea tuya y sin bloqueo). Es <b>extra</b>: no cuenta para tu cuota del día.</p>
+      <div class="bots2"><button type="submit" class="accion pri">🚛 Poner unidad</button><button type="button" class="accion" data-dif-cancelar>Cancelar</button></div></form>`;
+  const formSimple = f => `<form data-dif-form="${f.id}">
+      <label>Patente(s) <span class="hint">opcional · ej. AB123CD + AC456EF</span><input name="patente" class="pat-in" list="mis-unidades" maxlength="30" value="${esc(f.mia ? f.mia.patente || '' : '')}"></label>
+      <label>Comentario <span class="hint">qué unidad, cuándo la tenés, chofer…</span><textarea name="texto" rows="2" maxlength="500">${esc(f.mia ? f.mia.texto || '' : '')}</textarea></label>
+      <div class="bots2"><button type="submit" class="accion pri">📨 Enviar respuesta</button><button type="button" class="accion" data-dif-cancelar>Cancelar</button></div></form>`;
+  $('dif-lista').innerHTML = DIF.map(f => {
+    const cupo = f.cupo, faltan = cupo ? Math.max(0, cupo - f.ocupadas) : 0;
+    const mias = (f.mias || []).map(m => `<div class="mia">✔ <b>${esc([m.patente, m.patente2].filter(Boolean).join(' + '))}</b>${m.chofer_nombre || m.chofer_dni ? ' · ' + esc(m.chofer_nombre || 'DNI ' + m.chofer_dni) : ''}${m.texto ? ' · ' + esc(m.texto) : ''}
+        <button type="button" class="accion" style="float:right;padding:.2rem .6rem" data-dif-sacar="${m.id}" data-dif="${f.id}">Sacar</button></div>`).join('');
+    return `<article class="dif ${(f.mias || []).length ? 'resp' : ''}" data-dif="${f.id}">
     <h3>${esc(f.titulo)}</h3>
     ${f.detalle ? `<p class="det">${esc(f.detalle)}</p>` : ''}
-    <span class="meta">${f.base ? 'Base ' + esc(f.base) + ' · ' : ''}publicó ${esc(f.autor || '')} · vigente hasta ${f.vence.split('-').reverse().join('/')}</span>
-    ${f.mia ? `<div class="mia">✔ Respondiste: <b>${esc(f.mia.patente || '')}</b> ${esc(f.mia.texto || '')}</div>` : ''}
-    ${DIF_ABIERTO === f.id ? `<form data-dif-form="${f.id}">
-        <label>Patente(s) <span class="hint">opcional · ej. AB123CD + AC456EF</span><input name="patente" class="pat-in" list="mis-unidades" maxlength="30" value="${esc(f.mia ? f.mia.patente || '' : '')}"></label>
-        <label>Comentario <span class="hint">qué unidad, cuándo la tenés, chofer…</span><textarea name="texto" rows="2" maxlength="500">${esc(f.mia ? f.mia.texto || '' : '')}</textarea></label>
-        <div class="bots2"><button type="submit" class="accion pri">📨 Enviar respuesta</button><button type="button" class="accion" data-dif-cancelar>Cancelar</button></div></form>`
+    ${cupo ? (f.completa ? `<div class="cupo ok">✅ Cupo completo — quedaste con ${(f.mias || []).length} unidad(es)</div>`
+                         : `<div class="cupo">🚛 Se necesitan <b>${cupo}</b> unidades · quedan <b>${faltan}</b> lugar(es)</div>`) : ''}
+    <span class="meta">${f.base ? 'Base ' + esc(f.base) + ' · ' : ''}publicó ${esc(f.autor || '')} · vigente hasta ${fecha(f.vence)}</span>
+    ${cupo ? mias : (f.mia ? `<div class="mia">✔ Respondiste: <b>${esc(f.mia.patente || '')}</b> ${esc(f.mia.texto || '')}</div>` : '')}
+    ${DIF_ABIERTO === f.id ? (cupo ? formCupo(f) : formSimple(f))
+      : cupo ? (f.completa ? '' : `<div class="bots2"><button type="button" class="accion pri" data-dif-abrir="${f.id}">🚛 Poner ${(f.mias || []).length ? 'otra ' : ''}unidad</button></div>`)
       : `<div class="bots2"><button type="button" class="accion pri" data-dif-abrir="${f.id}">${f.mia ? '✏ Cambiar respuesta' : '🙋 Tengo unidad'}</button>
          ${f.mia ? `<button type="button" class="accion" data-dif-retirar="${f.id}">Ya no la tengo</button>` : ''}</div>`}
-  </article>`).join('');
+  </article>`; }).join('');
 }
 async function cargarDif() {
   if (DIF_ABIERTO) return;                       // no pisar lo que está escribiendo
@@ -768,11 +789,16 @@ async function cargarDif() {
 async function postDif(id, cuerpo) {
   const r = await fetch(`${API}/difusiones/${id}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(cuerpo) });
   const d = await r.json().catch(() => ({})); if (!r.ok || !d.ok) throw new Error(d.error || d.detail || 'No se pudo');
+  return d;
 }
 $('dif-lista').addEventListener('click', async (e) => {
   const b = e.target.closest('button'); if (!b) return;
   if (b.dataset.difAbrir) { DIF_ABIERTO = Number(b.dataset.difAbrir); pintarDif(); const i = $('dif-lista').querySelector('form input'); i && i.focus(); }
   else if ('difCancelar' in b.dataset) { DIF_ABIERTO = null; pintarDif(); }
+  else if (b.dataset.difSacar) {
+    if (!confirm('¿Sacar esta unidad del pedido? Se libera el lugar.')) return;
+    try { await postDif(b.dataset.dif, { retirar: true, rid: Number(b.dataset.difSacar) }); aviso('Unidad sacada del pedido', true); cargarDif(); } catch (er) { aviso(er.message, false); }
+  }
   else if (b.dataset.difRetirar) {
     if (!confirm('¿Retirar tu respuesta?')) return;
     try { await postDif(b.dataset.difRetirar, { retirar: true }); aviso('Respuesta retirada', true); cargarDif(); } catch (er) { aviso(er.message, false); }
@@ -781,7 +807,13 @@ $('dif-lista').addEventListener('click', async (e) => {
 $('dif-lista').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target, id = f.dataset.difForm, btn = f.querySelector('[type=submit]');
   btn.disabled = true;
-  try { await postDif(id, { patente: f.patente.value, texto: f.texto.value }); DIF_ABIERTO = null; aviso('✔ Respuesta enviada al analista', true); cargarDif(); }
+  try {
+    const r = await postDif(id, f.dataset.cupo ? { patente: f.patente.value, patente2: f.patente2.value, dni: f.dni.value, texto: f.texto.value }
+                                               : { patente: f.patente.value, texto: f.texto.value });
+    DIF_ABIERTO = null;
+    aviso(f.dataset.cupo ? (r.completo ? `✔ Unidad puesta: ¡completaste el cupo (${r.cupo})!` : `✔ Unidad puesta (${r.ocupadas} de ${r.cupo})`) : '✔ Respuesta enviada al analista', true);
+    cargarDif(); cargar();
+  }
   catch (er) { aviso(er.message, false); btn.disabled = false; }
 });
 
