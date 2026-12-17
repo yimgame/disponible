@@ -105,9 +105,18 @@
 <section class="card" id="inc">
   <div class="filtros" style="justify-content:space-between;align-items:center">
     <h2 style="margin:0">⚠ Incidencias de las cargas</h2>
+  </div>
+  <div class="filtros no-imprimir" style="margin-top:.5rem">
+    <label for="i-desde">Desde <input type="date" id="i-desde"></label>
+    <label for="i-hasta">Hasta <input type="date" id="i-hasta"></label>
+    <div class="rap">
+      <button type="button" data-ir="7">7 días</button><button type="button" data-ir="30">30 días</button>
+      <button type="button" data-ir="mes">Este mes</button><button type="button" data-ir="ant">Mes anterior</button>
+    </div>
     <label for="i-base">Base <select id="i-base"><option value="">Todas</option>{% for b in bases %}<option>{{ b }}</option>{% endfor %}</select></label>
   </div>
-  <p class="sub" style="margin:.3rem 0 .8rem">Las que informan analistas y JRT desde el ⚠ de cada carga del crono (fecha en que se informaron). Usa el período y el transporte de arriba.</p>
+  <p class="sub" style="margin:.3rem 0 .8rem">Las que informan analistas y JRT desde el ⚠ de cada carga del crono (fecha en que se informaron). El período arranca igual que el de arriba
+    y lo sigue cuando lo cambiás; acá lo podés mover aparte. Usa el transporte de arriba. <span class="imprimir-solo" id="i-per-imp"></span></p>
   <section class="kpis" aria-label="Incidencias">
     <div class="kpi"><b id="i-tot">—</b><span>incidencias</span><small id="i-tot-d"></small></div>
     <div class="kpi"><b id="i-bloq">—</b><span>con bloqueo</span><small id="i-bloq-d"></small></div>
@@ -144,6 +153,7 @@
 .kpi small { color: var(--muted); font-size: .75rem; }
 #inc h3 { margin: 0 0 .4rem; font-size: .95rem; } #inc tr.clic { cursor: pointer; } #inc tr.clic:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 #inc .kpi small { display: block; }
+#inc [hidden] { display: none !important; }
 #ishikawa { width: 100%; min-width: 760px; height: auto; display: block; }
 #ishikawa .espina { stroke: var(--muted); stroke-width: 2; fill: none; }
 #ishikawa .hueso { stroke: var(--line); stroke-width: 2; }
@@ -236,7 +246,9 @@ function pintarFact() {
 let inc = null, incFiltro = null;            // incFiltro = {campo, valor} al tocar un tipo / transporte / base / quién
 async function verInc() {
   try {
-    const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, transporte: $("f-tte").value, base: $("i-base").value });
+    if ($("i-desde").value && $("i-hasta").value && $("i-desde").value > $("i-hasta").value) { $("i-tot-d").textContent = "«Desde» es posterior a «hasta»."; return; }
+    const q = new URLSearchParams({ desde: $("i-desde").value, hasta: $("i-hasta").value, transporte: $("f-tte").value, base: $("i-base").value });
+    $("i-per-imp").textContent = `Período ${dmy($("i-desde").value)} a ${dmy($("i-hasta").value)}`;
     const r = await fetch(`${P}/api/analisis/incidencias?${q}`, { credentials: "same-origin" }); const d = await r.json();
     if (!r.ok || d.ok === false) throw new Error(d.error || "Error " + r.status);
     inc = d; pintarInc();
@@ -292,6 +304,12 @@ $("inc").addEventListener("click", (e) => { const tr = e.target.closest("tr.clic
 $("i-limpiar").onclick = () => { incFiltro = null; pintarListaInc(); };
 $("i-txt").oninput = () => inc && pintarListaInc();
 $("i-base").onchange = verInc;
+$("i-desde").onchange = verInc; $("i-hasta").onchange = verInc;
+document.querySelectorAll("[data-ir]").forEach((b) => b.addEventListener("click", () => {
+  const h = fechaAR(), r = b.dataset.ir;
+  const m = { 7: [sumarDias(h, -6), h], 30: [sumarDias(h, -29), h], mes: [h.slice(0, 8) + "01", h],
+              ant: (() => { const f = sumarDias(h.slice(0, 8) + "01", -1); return [f.slice(0, 8) + "01", f]; })() }[r];
+  $("i-desde").value = m[0]; $("i-hasta").value = m[1]; verInc(); }));
 $("i-csv").onclick = () => {
   if (!inc) return;
   const col = ["creado", "carga", "base", "transporte", "unidad", "chofer", "dni", "tipo", "detalle", "bloqueo", "usuario", "rol", "mail"];
@@ -299,11 +317,12 @@ $("i-csv").onclick = () => {
   const csv = "\ufeff" + [["Cuándo", "Carga", "Base", "Transporte", "Unidad", "Chofer", "DNI", "Tipo", "Detalle", "Bloqueo", "Informó", "Rol", "Mail"].map(q).join(";"),
     ...listaIncFiltrada().map((f) => col.map((k) => q(k === "creado" ? f.creado.slice(0, 16).replace("T", " ") : f[k])).join(";"))].join("\r\n");
   const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
-  a.download = `incidencias-${$("desde").value}-a-${$("hasta").value}.csv`; document.body.appendChild(a); a.click();
+  a.download = `incidencias-${$("i-desde").value}-a-${$("i-hasta").value}.csv`; document.body.appendChild(a); a.click();
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
 
 async function ver() {
+  $("i-desde").value = $("desde").value; $("i-hasta").value = $("hasta").value;     // el de incidencias sigue al de arriba
   verFact(); verInc();
   $("estado").textContent = "Calculando…";
   try {
