@@ -18,6 +18,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
     <a href="{{ P }}/crono">📋 Crono</a>
     <a href="{{ P }}/historico" title="Cargas ya despachadas">📦 Histórico</a>
     <a href="{{ P }}/custodias" title="Qué cargas salieron con custodia y con qué empresa">🛡 Custodias</a>
+    {% if 'gestion' in u.puede %}<button type="button" class="campana" id="b-chat" title="Mensajes con los transportes y el equipo">🔔 <span class="chat-globo" id="n-chat" hidden></span></button>{% endif %}
     {% if 'gestion' in u.puede %}<a href="{{ P }}/difusiones" title="Pedidos especiales que ven todos los transportes en su link">📢 Difusiones <span class="chip" id="n-dif" hidden></span></a>{% endif %}
     {% if 'gestion' in u.puede %}<a href="{{ P }}/liberaciones" title="Solicitudes de desbloqueo">🔓 Liberaciones</a>{% endif %}
     <a href="{{ P }}/registro" title="Quién hizo qué y cuándo">🕘 Registro</a>
@@ -50,6 +51,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
   {% endif %}
 </header>
 <main>{% block contenido %}{% endblock %}</main>
+<script src="{{ P }}/static/chat.js?v=2"></script>
 <script>
 // tema: claro / oscuro / auto (el del sistema)
 (() => { const marcar = () => { const t = document.documentElement.dataset.theme || "";
@@ -66,6 +68,15 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
     try { const r = await fetch("{{ P }}/api/difusiones/nuevas?desde=" + encodeURIComponent(desde), { credentials: "same-origin" }); const d = await r.json();
       n.hidden = !(d.ok && d.n); n.textContent = d.n ? "🙋 " + d.n : ""; n.className = "chip ok"; n.title = d.n + " respuesta(s) nueva(s)"; } catch (e) {} };
   mirar(); setInterval(mirar, 60000); })();
+// 🔔 Mensajes: campanita con los no leídos; cualquier botón [data-chat] abre esa conversación (carga, transporte, equipo)
+(() => { const b = document.getElementById("b-chat"); if (!b || !window.Chat) return;
+  const n = document.getElementById("n-chat"), titulo = document.title;
+  Chat.iniciar({ api: "{{ P }}/api", lado: "panel", alCambiar: (total, hilos) => {
+    n.hidden = !total; n.textContent = total; document.title = (total ? `(${total}) ` : "") + titulo;
+    b.title = total ? `${total} mensaje(s) sin leer` : "Mensajes con los transportes y el equipo";
+    window.dispatchEvent(new CustomEvent("chat-nl", { detail: hilos })); } });
+  b.onclick = () => Chat.bandeja();
+  document.addEventListener("click", (e) => { const x = e.target.closest("[data-chat]"); if (x) { e.preventDefault(); Chat.abrir(x.dataset.chat); } }); })();
 // cerrar el menú del usuario al tocar afuera o con Escape
 (() => { const m = document.getElementById("menu-usuario"); if (!m) return;
   document.addEventListener("click", (e) => { if (m.open && !m.contains(e.target)) m.open = false; });

@@ -222,7 +222,7 @@ function pintar() {
     const wa = t.telefono && link ? `https://wa.me/${String(t.telefono).replace(/\D/g, '')}?text=${encodeURIComponent(`Hola! Hoy llevan ${cargadas}${cuota ? ' de ' + cuota : ''} unidades de disponible. Cargá el resto acá: ${link}`)}` : '';
     return `<tr><td>${esc(n)}</td><td class="n">${x.u}</td><td class="n refri">${x.ru}<small> / ${x.rp}pl</small></td><td class="n seco">${x.su}<small> / ${x.sp}pl</small></td>
       <td class="n">${x.p}</td><td class="n usa">${x.us}</td><td class="n agrega">${x.puso}</td><td class="n quita">${x.saco}</td><td>${chip}</td>
-      <td><div class="acc">${link ? `<button type="button" data-copiar="${link}">Copiar link</button>` : ''}${wa ? `<a href="${wa}" target="_blank" rel="noopener">Correr por WhatsApp</a>` : ''}</div></td></tr>`;
+      <td><div class="acc">${t.id ? `<button type="button" data-chat="tte-${t.id}" title="Mensajes con ${esc(n)}">💬</button>` : ''}${link ? `<button type="button" data-copiar="${link}">Copiar link</button>` : ''}${wa ? `<a href="${wa}" target="_blank" rel="noopener">Correr por WhatsApp</a>` : ''}</div></td></tr>`;
   });
   $('t-tte').innerHTML = filasT.join('') || '<tr><td colspan="10" class="vacio">Sin transportes todavía. Cargá uno abajo.</td></tr>';
   $('t-dia').innerHTML = porD.map(([d, x]) => `<tr><td>${dmy(d)}</td><td class="n">${x.u}</td><td class="n refri">${x.ru} / ${x.rp}</td><td class="n seco">${x.su} / ${x.sp}</td><td class="n usa">${x.us}</td><td class="n agrega">${x.puso}</td><td class="n quita">${x.saco}</td></tr>`).join('')

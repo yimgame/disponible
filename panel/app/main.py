@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, choferes, crono, custodias, db, difusiones, gcg_api, incidencias, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, custodias, db, difusiones, gcg_api, incidencias, mensajes, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -45,6 +45,8 @@ def _inicio():
     incidencias.iniciar()
     custodias.iniciar()
     difusiones.iniciar()
+    mensajes.DB = os.environ.get("MENSAJES_DB") or os.path.join(os.path.dirname(db.DB) or ".", "mensajes.db")
+    mensajes.iniciar()
     secretos.iniciar()
     auth.iniciar()
     respaldo.iniciar()
@@ -1135,6 +1137,54 @@ async def api_difusion_accion(req: Request, did: int, accion: str):
     return {"ok": True}
 
 
+# ------------------------------------------------------------------ Mensajes (chat panel ↔ transportes; base aparte)
+def _lector(u):
+    return f"u:{u['usuario']}"
+
+
+@app.get(PREFIJO + "/api/mensajes/no-leidos")
+def api_msj_no_leidos(req: Request):
+    u = _requiere(req, "gestion")
+    nl = mensajes.no_leidos(_lector(u))
+    return {"ok": True, "n": sum(nl.values()), "hilos": nl}
+
+
+@app.get(PREFIJO + "/api/mensajes/hilos")
+def api_msj_hilos(req: Request):
+    u = _requiere(req, "gestion")
+    with closing(db.con()) as c:
+        ttes = [{"hilo": f"tte-{r['id']}", "titulo": "🚚 " + r["nombre"]} for r in
+                c.execute("SELECT id, nombre FROM transportes WHERE activo=1 ORDER BY nombre COLLATE NOCASE")]
+    return {"ok": True, "hilos": mensajes.lista(_lector(u)), "destinos": [{"hilo": "equipo", "titulo": "👥 Equipo (interno del panel)"}] + ttes}
+
+
+@app.get(PREFIJO + "/api/mensajes/por-carga")
+def api_msj_por_carga(req: Request):
+    u = _requiere(req, "gestion")
+    return {"ok": True, "cargas": mensajes.por_carga(_lector(u))}
+
+
+@app.get(PREFIJO + "/api/mensajes/hilo/{hilo}")
+def api_msj_leer(req: Request, hilo: str, desde: int = 0):
+    u = _requiere(req, "gestion")
+    try:
+        return {"ok": True, **mensajes.leer(hilo, _lector(u), desde)}
+    except mensajes.Error as e:
+        return _err(e)
+
+
+@app.post(PREFIJO + "/api/mensajes/hilo/{hilo}")
+async def api_msj_escribir(req: Request, hilo: str):
+    _mismo_origen(req)
+    u = _requiere(req, "gestion")
+    b = await req.json()
+    try:
+        mid = mensajes.escribir(hilo, _lector(u), f"{u.get('nombre') or u['usuario']} ({u['rol_nombre']})", "panel", b.get("texto"))
+    except mensajes.Error as e:
+        return _err(e)
+    return {"ok": True, "id": mid}
+
+
 # ------------------------------------------------------------------ Mail (SMTP) y envío del crono a los transportes
 @app.get(PREFIJO + "/mail", response_class=HTMLResponse)
 def mail_pagina(req: Request, msg: str = "", error: str = ""):
@@ -1256,6 +1306,56 @@ def _mio(t):
 @app.get(PREFIJO + "/publico/t/{token}")
 def publico_mio(token: str):
     return _mio(_transporte_token(token))
+
+
+@app.get(PREFIJO + "/publico/t/{token}/mensajes/no-leidos")
+def publico_msj_no_leidos(token: str):
+    t = _transporte_token(token)
+    nl = mensajes.no_leidos(f"t:{t['id']}", mensajes.hilos_transporte(t))
+    return {"ok": True, "n": sum(nl.values()), "hilos": nl}
+
+
+@app.get(PREFIJO + "/publico/t/{token}/mensajes/hilos")
+def publico_msj_hilos(token: str):
+    t = _transporte_token(token)
+    hs = mensajes.lista(f"t:{t['id']}", mensajes.hilos_transporte(t))
+    gral = f"tte-{t['id']}"
+    destinos = [{"hilo": gral, "titulo": "💬 General con tus analistas"}]
+    for h in hs:
+        if h["id"] == gral:
+            h["titulo"] = "💬 General con tus analistas"
+    return {"ok": True, "hilos": hs, "destinos": destinos}
+
+
+def _hilo_tte(t, hilo):
+    if not mensajes.puede_transporte(t, hilo):
+        raise HTTPException(404, "Esa conversación no es de tu transporte")
+
+
+@app.get(PREFIJO + "/publico/t/{token}/mensajes/hilo/{hilo}")
+def publico_msj_leer(token: str, hilo: str, desde: int = 0):
+    t = _transporte_token(token)
+    _hilo_tte(t, hilo)
+    try:
+        r = mensajes.leer(hilo, f"t:{t['id']}", desde)
+    except mensajes.Error as e:
+        return _err(e)
+    if r["tipo"] == "tte":
+        r["titulo"] = "💬 General con tus analistas"
+    return {"ok": True, **r}
+
+
+@app.post(PREFIJO + "/publico/t/{token}/mensajes/hilo/{hilo}")
+async def publico_msj_escribir(token: str, hilo: str, req: Request):
+    t = _transporte_token(token)
+    _hilo_tte(t, hilo)
+    b = await req.json()
+    firma = " ".join(str(b.get("firma") or "").split())[:40]
+    try:
+        mid = mensajes.escribir(hilo, f"t:{t['id']}", t["nombre"] + (f" ({firma})" if firma else ""), "transporte", b.get("texto"))
+    except mensajes.Error as e:
+        return _err(e)
+    return {"ok": True, "id": mid}
 
 
 @app.get(PREFIJO + "/publico/t/{token}/difusiones")

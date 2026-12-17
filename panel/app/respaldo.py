@@ -30,8 +30,14 @@ def respaldar():
         dst.close()
         src.close()
     tmp.rename(destino)
-    for viejo in sorted(CARPETA.glob("panel-*.db"))[:-DIAS]:
-        viejo.unlink()
+    try:                                         # los mensajes viven en su propia base (mensajes.py)
+        from . import mensajes
+        mensajes.respaldar(CARPETA / f"mensajes-{datetime.now():%Y%m%d}.db")
+    except Exception as e:                       # noqa: BLE001
+        print(f"[respaldo] mensajes: {e}", flush=True)
+    for patron in ("panel-*.db", "mensajes-*.db"):
+        for viejo in sorted(CARPETA.glob(patron))[:-DIAS]:
+            viejo.unlink()
     return destino
 
 

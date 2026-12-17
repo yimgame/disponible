@@ -229,7 +229,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const sumar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() + d); return x.toISOString().slice(0, 10); };
 const guardar = (k, v) => { try { localStorage.setItem("crono-" + k, v); } catch (e) {} };
 const leer = (k) => { try { return localStorage.getItem("crono-" + k); } catch (e) { return null; } };
-let FILAS = [], VISTA = [], SEL = new Set(), ACTUAL = null;
+let FILAS = [], VISTA = [], SEL = new Set(), ACTUAL = null, CHAT = {}, CHAT_FIRMA = "";
 // filtros por columna tipo Excel (static/filtros.js): ▾ en cada encabezado
 const FT = FiltroTabla(document.querySelector("#t-crono thead tr"), [null, null, ...COLUMNAS], () => pintar());
 
@@ -294,6 +294,8 @@ function pintar() {
       : `<button type="button" data-transporte="${f.id}" title="Darle la carga a un transporte">🚚</button><button type="button" class="pri" data-asignar="${f.id}" title="Elegir la unidad del disponible">Unidad</button>`)
       + (f.facturada ? "" : `<button type="button" class="${f.en_planta ? "planta-si" : ""}" data-planta="${f.id}" title="${f.en_planta ? "En planta desde " + esc(f.en_planta.slice(11, 16)) + (f.en_planta_por ? " (" + esc(f.en_planta_por) + ")" : "") + " — tocá para desmarcar" : "Marcar que la unidad está en planta (sus bultos se podrían facturar)"}">🏭</button>`)
       + `<button type="button" data-editar="${f.id}" title="Editar">✏</button><button type="button" data-incidencia="${f.id}" title="Informar una incidencia (mail a los administradores)">⚠</button>` : "";
+    const ch = CHAT[f.carga];
+    const chat = `<button type="button" class="chat-carga ${ch ? "tiene" : ""}" data-chat="carga-${esc(f.carga)}" title="Mensajes de esta carga con el transporte y el equipo">💬${ch ? (ch[1] ? ` <span class="chat-globo">${ch[1]}</span>` : ` <small>${ch[0]}</small>`) : ""}</button>`;
     const celdas = COLUMNAS.map((c) => {
       let v = f[c.campo] ?? "";
       if (c.campo === "transporte") {
@@ -321,7 +323,7 @@ function pintar() {
       return `<td class="${c.campo === "cliente" ? "cli" : ""}" title="${esc(v)}">${esc(v)}</td>`;
     }).join("");
     return `<tr class="${f.facturada ? "facturada" : ""} ${vacia(f.transporte) && !f.facturada ? "sin-asignar" : ""} ${f.en_planta && !f.facturada ? "en-planta" : ""}" data-id="${f.id}">
-      <td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""} ${GESTION ? "" : "disabled"}></td><td><div class="acc-fila">${acc}</div></td>${celdas}</tr>`;
+      <td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""} ${GESTION ? "" : "disabled"}></td><td><div class="acc-fila">${acc}${chat}</div></td>${celdas}</tr>`;
   }).join("");
   $("n-sel").textContent = SEL.size; etiquetasLote();
 }
@@ -569,6 +571,15 @@ $("i-ok").onclick = async (e) => {
     estado(r.incidencia.mail_ok ? `⚠ Incidencia de la carga ${r.incidencia.carga} enviada (${r.incidencia.mail})${bq}` : `⚠ Incidencia guardada${bq}, pero el mail no salió: ${r.incidencia.mail}`, !r.incidencia.mail_ok);
   } catch (er) { alert(er.message); } finally { $("i-ok").disabled = false; }
 };
+
+// ------------------------------------------------------------------ 💬 mensajes por carga: total y no leídos (sin refrescar)
+async function marcarChat() {
+  try { const r = await fetch(P + "/api/mensajes/por-carga", { credentials: "same-origin" }); const d = await r.json();
+    if (!d.ok) return; const firma = JSON.stringify(d.cargas); if (firma === CHAT_FIRMA) return;
+    CHAT = d.cargas; CHAT_FIRMA = firma; if (FILAS.length) pintar(); } catch (e) {}
+}
+window.addEventListener("chat-nl", marcarChat);
+marcarChat();
 
 // ------------------------------------------------------------------ asignar / quitar / editar
 let CAND = [];

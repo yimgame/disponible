@@ -23,7 +23,10 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
       --accent: #3fa774; --accent-fg: #0d1410; --refri: #6aa8ef; --seco: #e0aa48; --bad: #f08a80; --bad-bg: #3a1f1d; --ok-bg: #1d3327; --warn: #f1c35e; --warn-bg: #3a2f14; color-scheme: dark; }
   .tema { position: absolute; top: 1rem; right: 16px; border: 1px solid var(--line); background: var(--card); color: var(--fg);
     border-radius: 999px; padding: .3rem .6rem; font-size: 1rem; cursor: pointer; }
-  header { position: relative; padding-right: 3rem; }
+  header { position: relative; padding-right: 6.5rem; }
+  .tema.campana { right: calc(16px + 3.2rem); }
+  .chat-globo { display: inline-block; min-width: 1.2rem; padding: 0 .3rem; margin-left: .2rem; border-radius: 999px; background: var(--bad); color: #fff; font-size: .72rem; font-weight: 800; line-height: 1.2rem; text-align: center; }
+  .accion.chat-carga.tiene { border-color: var(--bad); }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }   /* que .card / .tabs (display: grid) no le ganen al atributo hidden */
   body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.4 var(--sans); }
@@ -158,6 +161,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
 <main>
   <header>
     <button type="button" class="tema" id="b-tema" title="Tema claro / oscuro / automático"></button>
+    <button type="button" class="tema campana" id="b-chat" title="Mensajes con tus analistas" hidden>🔔<span class="chat-globo" id="n-chat" hidden></span></button>
     <h1 id="titulo">Disponible</h1>
     <p id="sub">Cargando…</p>
   </header>
@@ -267,6 +271,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
     <ul id="lista"></ul>
   </section>
 </main>
+<script src="/panel/static/chat.js?v=2"></script>
 <script>
 const T = new URLSearchParams(location.search).get('t') || '';
 const API = '/panel/publico/t/' + encodeURIComponent(T);
@@ -546,7 +551,8 @@ async function cargarCrono() {
           <button type="button" class="accion" data-editar="${f.uso_id ? f.id : (f.cross_uso_id || f.id)}" ${f.facturada || !(f.uso_id || f.cross_uso_id) ? 'disabled title="sin unidad asignada"' : ''}>✏️ Editar</button>
           <button type="button" class="accion" data-copiar="${f.id}">📋 Copiar</button>
           <button type="button" class="accion wa" data-wa="${f.id}" title="${f.celular ? 'a ' + esc(f.chofer || f.dni) + ' (' + esc(f.celular) + ')' : 'el chofer no tiene celular: cargalo en Choferes'}">💬 WhatsApp</button>
-        </div></div>`;
+        </div>
+        <button type="button" class="accion chat-carga" data-chat="carga-${esc(f.carga)}" title="Hablar con tu analista por esta carga">✉ Mensajes de la carga${chatGlobo('carga-' + f.carga)}</button></div>`;
     }).join('');
   } catch (e) { $('crono-sub').textContent = e.message; }
 }
@@ -817,8 +823,26 @@ $('dif-lista').addEventListener('submit', async (e) => {
   catch (er) { aviso(er.message, false); btn.disabled = false; }
 });
 
+// ---------------------------------------------------------------- 🔔 mensajes con los analistas (general y por carga)
+let CHAT_NL = {};
+function chatGlobo(hilo) { const n = CHAT_NL[hilo] || 0; return n ? ` <span class="chat-globo">${n}</span>` : ''; }
+function marcarChat() {
+  document.querySelectorAll('[data-chat]').forEach((b) => {
+    const n = CHAT_NL[b.dataset.chat] || 0, g = b.querySelector('.chat-globo');
+    b.classList.toggle('tiene', !!n);
+    if (n && g) g.textContent = n; else if (n) b.insertAdjacentHTML('beforeend', ` <span class="chat-globo">${n}</span>`); else if (g) g.remove();
+  });
+}
+document.addEventListener('click', (e) => { const x = e.target.closest('[data-chat]'); if (x && window.Chat) { e.preventDefault(); Chat.abrir(x.dataset.chat); } });
+
 cargar().then(() => {
   if (!T || $('form').hidden) return;
+  if (window.Chat) {
+    $('b-chat').hidden = false; $('b-chat').onclick = () => Chat.bandeja();
+    Chat.iniciar({ api: API, lado: 'transporte', alCambiar: (n, hilos) => {
+      CHAT_NL = hilos || {}; $('n-chat').hidden = !n; $('n-chat').textContent = n;
+      $('b-chat').title = n ? `${n} mensaje(s) sin leer de tus analistas` : 'Mensajes con tus analistas'; marcarChat(); } });
+  }
   cargarDif(); setInterval(() => { if (!document.hidden) cargarDif(); }, 60000);
   $('tabs').hidden = false;
   cargarCrono();
