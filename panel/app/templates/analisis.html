@@ -3,7 +3,7 @@
 {% block contenido %}
 <header>
   <h1>Análisis de rendimiento</h1>
-  <p class="sub">Cumplimiento de cuota, uso del disponible, bloqueos y sus causas (Ishikawa). <span id="estado"></span></p>
+  <p class="sub">Cumplimiento de cuota, uso del disponible, bloqueos y sus causas (Ishikawa), facturación e incidencias. <span id="estado"></span></p>
 </header>
 
 <section class="card no-imprimir">
@@ -102,11 +102,48 @@
   </table></div>
 </section>
 
+<section class="card" id="inc">
+  <div class="filtros" style="justify-content:space-between;align-items:center">
+    <h2 style="margin:0">⚠ Incidencias de las cargas</h2>
+    <label for="i-base">Base <select id="i-base"><option value="">Todas</option>{% for b in bases %}<option>{{ b }}</option>{% endfor %}</select></label>
+  </div>
+  <p class="sub" style="margin:.3rem 0 .8rem">Las que informan analistas y JRT desde el ⚠ de cada carga del crono (fecha en que se informaron). Usa el período y el transporte de arriba.</p>
+  <section class="kpis" aria-label="Incidencias">
+    <div class="kpi"><b id="i-tot">—</b><span>incidencias</span><small id="i-tot-d"></small></div>
+    <div class="kpi"><b id="i-bloq">—</b><span>con bloqueo</span><small id="i-bloq-d"></small></div>
+    <div class="kpi"><b id="i-car">—</b><span>cargas afectadas</span><small id="i-car-d"></small></div>
+    <div class="kpi"><b id="i-tte">—</b><span>transportes</span><small id="i-tte-d"></small></div>
+  </section>
+  <div class="grid3" style="margin-top:1rem">
+    <div><h3>Por día</h3><div class="graf"><canvas id="g-idia" aria-label="Incidencias por día"></canvas></div></div>
+    <div><h3>Por tipo <small class="sub">· en rojo, los que tuvieron bloqueos · tocá una barra para ver esas</small></h3><div class="graf" id="graf-itipo"><canvas id="g-itipo" aria-label="Incidencias por tipo"></canvas></div></div>
+  </div>
+  <div class="grid3" style="margin-top:1rem">
+    <div><h3>Por transporte</h3><div class="tabla"><table><thead><tr><th>Transporte</th><th class="n">Incidencias</th><th class="n">Con bloqueo</th><th>Lo más frecuente</th></tr></thead>
+      <tbody id="t-itte"></tbody></table></div></div>
+    <div><h3>Por base y por quién informó</h3><div class="tabla"><table><thead><tr><th>Base</th><th class="n">Incidencias</th><th>Lo más frecuente</th></tr></thead>
+      <tbody id="t-ibase"></tbody></table></div>
+      <div class="tabla" style="margin-top:.8rem"><table><thead><tr><th>Informó</th><th class="n">Incidencias</th><th class="n">Con bloqueo</th></tr></thead>
+      <tbody id="t-iusu"></tbody></table></div></div>
+  </div>
+  <div class="filtros" style="margin-top:1rem;align-items:end">
+    <h3 style="margin:0;flex:1">Detalle <span class="sub" id="i-filtro"></span></h3>
+    <label for="i-txt">Buscar <input id="i-txt" type="search" size="24" placeholder="carga, patente, chofer, detalle…"></label>
+    <button type="button" id="i-limpiar" hidden>🧹 Quitar filtro</button>
+    <button type="button" id="i-csv">⬇ Bajar incidencias (CSV)</button>
+  </div>
+  <div class="tabla" style="max-height:60vh;overflow:auto"><table>
+    <thead><tr><th>Cuándo</th><th>Carga</th><th>Base</th><th>Transporte</th><th>Unidad / chofer</th><th>Tipo</th><th>Detalle</th><th>Informó</th></tr></thead>
+    <tbody id="t-ilista"></tbody></table></div>
+</section>
+
 <style>
 .graf { position: relative; height: 280px; }
 #fact .grid2 > div { min-width: 0; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
 .kpi small { color: var(--muted); font-size: .75rem; }
+#inc h3 { margin: 0 0 .4rem; font-size: .95rem; } #inc tr.clic { cursor: pointer; } #inc tr.clic:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+#inc .kpi small { display: block; }
 #ishikawa { width: 100%; min-width: 760px; height: auto; display: block; }
 #ishikawa .espina { stroke: var(--muted); stroke-width: 2; fill: none; }
 #ishikawa .hueso { stroke: var(--line); stroke-width: 2; }
@@ -195,8 +232,79 @@ function pintarFact() {
     || '<tr><td colspan="5" class="vacio">Sin datos en el período.</td></tr>';
 }
 
+// ------------------------------------------------------------------ ⚠ incidencias
+let inc = null, incFiltro = null;            // incFiltro = {campo, valor} al tocar un tipo / transporte / base / quién
+async function verInc() {
+  try {
+    const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, transporte: $("f-tte").value, base: $("i-base").value });
+    const r = await fetch(`${P}/api/analisis/incidencias?${q}`, { credentials: "same-origin" }); const d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || "Error " + r.status);
+    inc = d; pintarInc();
+  } catch (e) { $("i-tot-d").textContent = "No se pudo calcular (" + e.message + ")"; }
+}
+const pctDe = (a, b) => (b ? Math.round(100 * a / b) + "%" : "—");
+function pintarInc() {
+  if (!inc) return;
+  const c = colores(), k = inc.kpis;
+  $("i-tot").textContent = k.total; $("i-tot-d").textContent = k.total ? `${k.por_dia} por día con incidencias` : "ninguna en el período 🎉";
+  $("i-bloq").textContent = k.con_bloqueo; $("i-bloq-d").textContent = k.total ? pctDe(k.con_bloqueo, k.total) + " del total" : "";
+  $("i-car").textContent = k.cargas; $("i-car-d").textContent = k.mail_fallo ? `⚠ ${k.mail_fallo} sin mail enviado` : "";
+  $("i-tte").textContent = k.transportes; const top = inc.por_transporte.find((x) => x.nombre !== "(sin transporte)");
+  $("i-tte-d").textContent = top ? `con más: ${top.nombre} (${top.n})` : "";
+  const ds = inc.por_dia;
+  grafico("g-idia", { type: "bar", data: { labels: ds.map((x) => dmy(x.fecha).slice(0, 5)), datasets: [
+      { label: "Incidencias", data: ds.map((x) => x.n), backgroundColor: c.asignadas, borderRadius: 4, borderSkipped: "start" } ] },
+    options: base(c, { plugins: { legend: { display: false }, tooltip: { padding: 10 } } }) });
+  const tp = inc.por_tipo;
+  $("graf-itipo").style.height = Math.max(200, tp.length * 32 + 50) + "px";
+  grafico("g-itipo", { type: "bar", data: { labels: tp.map((x) => x.nombre), datasets: [
+      { label: "Incidencias", data: tp.map((x) => x.n), backgroundColor: tp.map((x) => x.bloqueo ? c.bad : c.cargadas), borderRadius: 4, borderSkipped: "start" } ] },
+    options: base(c, { indexAxis: "y", plugins: { legend: { display: false }, tooltip: { padding: 10, callbacks: {
+        label: (t) => ` ${t.parsed.x} incidencia(s) · ${pctDe(t.parsed.x, k.total)}`, footer: (t) => { const x = tp[t[0].dataIndex]; return x.bloqueo ? `${x.bloqueo} con bloqueo` : ""; } } } },
+      scales: { x: { beginAtZero: true, ticks: { color: c.muted, precision: 0 }, grid: { color: c.line }, border: { display: false } },
+                y: { ticks: { color: c.fg }, grid: { display: false }, border: { color: c.line } } },
+      onClick: (_e, el) => { if (el.length) filtrarInc("tipo", tp[el[0].index].nombre); } }) });
+  const fila = (campo, x, cols) => `<tr class="clic" data-campo="${campo}" data-valor="${esc(x.nombre)}" title="Ver solo estas">${cols}</tr>`;
+  $("t-itte").innerHTML = inc.por_transporte.map((x) => fila("transporte", x, `<td>${esc(x.nombre)}</td><td class="n"><b>${x.n}</b></td><td class="n">${x.bloqueo || "—"}</td><td>${esc(x.principal)}</td>`)).join("")
+    || '<tr><td colspan="4" class="vacio">Sin incidencias.</td></tr>';
+  $("t-ibase").innerHTML = inc.por_base.map((x) => fila("base", x, `<td>${esc(x.nombre)}</td><td class="n"><b>${x.n}</b></td><td>${esc(x.principal)}</td>`)).join("")
+    || '<tr><td colspan="3" class="vacio">Sin incidencias.</td></tr>';
+  $("t-iusu").innerHTML = inc.por_usuario.map((x) => fila("usuario", x, `<td>${esc(x.nombre)}</td><td class="n"><b>${x.n}</b></td><td class="n">${x.bloqueo || "—"}</td>`)).join("")
+    || '<tr><td colspan="3" class="vacio">Sin incidencias.</td></tr>';
+  pintarListaInc();
+}
+function listaIncFiltrada() {
+  const t = $("i-txt").value.trim().toLowerCase();
+  return inc.lista.filter((f) => (!incFiltro || ((f[incFiltro.campo] || "").trim() || (incFiltro.campo === "transporte" ? "(sin transporte)" : "(sin dato)")) === incFiltro.valor)
+    && (!t || [f.carga, f.base, f.transporte, f.unidad, f.chofer, f.dni, f.tipo, f.detalle, f.usuario, f.bloqueo].join(" ").toLowerCase().includes(t)));
+}
+function pintarListaInc() {
+  const xs = listaIncFiltrada();
+  $("i-filtro").textContent = incFiltro ? `· ${incFiltro.valor} (${xs.length})` : `(${xs.length})`;
+  $("i-limpiar").hidden = !incFiltro;
+  $("t-ilista").innerHTML = xs.map((f) => `<tr><td class="nw">${dmy(f.creado.slice(0, 10))} ${f.creado.slice(11, 16)}</td><td class="nw"><b>${esc(f.carga)}</b></td><td>${esc(f.base)}</td>
+      <td>${esc(f.transporte || "—")}</td><td><span class="pat">${esc(f.unidad || "")}</span>${f.chofer || f.dni ? `<br><small>${esc(f.chofer || "")}${f.dni ? " · DNI " + esc(f.dni) : ""}</small>` : ""}</td>
+      <td>${esc(f.tipo)}${f.bloqueo ? `<br><span class="chip bad" title="Se bloqueó">⛔ ${esc(f.bloqueo)}</span>` : ""}</td><td style="white-space:pre-wrap;min-width:16rem">${esc(f.detalle)}</td><td>${esc(f.usuario)}</td></tr>`).join("")
+    || '<tr><td colspan="8" class="vacio">Ninguna incidencia con ese filtro.</td></tr>';
+}
+function filtrarInc(campo, valor) { incFiltro = { campo, valor }; pintarListaInc(); $("t-ilista").closest(".tabla").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+$("inc").addEventListener("click", (e) => { const tr = e.target.closest("tr.clic"); if (tr) filtrarInc(tr.dataset.campo, tr.dataset.valor); });
+$("i-limpiar").onclick = () => { incFiltro = null; pintarListaInc(); };
+$("i-txt").oninput = () => inc && pintarListaInc();
+$("i-base").onchange = verInc;
+$("i-csv").onclick = () => {
+  if (!inc) return;
+  const col = ["creado", "carga", "base", "transporte", "unidad", "chofer", "dni", "tipo", "detalle", "bloqueo", "usuario", "rol", "mail"];
+  const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  const csv = "\ufeff" + [["Cuándo", "Carga", "Base", "Transporte", "Unidad", "Chofer", "DNI", "Tipo", "Detalle", "Bloqueo", "Informó", "Rol", "Mail"].map(q).join(";"),
+    ...listaIncFiltrada().map((f) => col.map((k) => q(k === "creado" ? f.creado.slice(0, 16).replace("T", " ") : f[k])).join(";"))].join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" }));
+  a.download = `incidencias-${$("desde").value}-a-${$("hasta").value}.csv`; document.body.appendChild(a); a.click();
+  setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+
 async function ver() {
-  verFact();
+  verFact(); verInc();
   $("estado").textContent = "Calculando…";
   try {
     const r = await fetch(`${P}/api/analisis?${params()}`, { credentials: "same-origin" });
@@ -312,8 +420,8 @@ $("btn-ver").onclick = ver; $("f-tte").onchange = ver;
 $("btn-csv").onclick = () => { location.href = `${P}/analisis.csv?${params()}`; };
 $("btn-imp").onclick = () => window.print();
 $("det-cerrar").onclick = () => ($("detalle").hidden = true);
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (datos) pintar(); pintarFact(); });
-addEventListener("tema", () => { if (datos) pintar(); pintarFact(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (datos) pintar(); pintarFact(); pintarInc(); });
+addEventListener("tema", () => { if (datos) pintar(); pintarFact(); pintarInc(); });
 $("f-base").onchange = verFact;
 const h = fechaAR(); $("desde").value = sumarDias(h, -29); $("hasta").value = h; ver();
 </script>

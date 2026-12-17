@@ -84,3 +84,44 @@ def de_carga(cid):
     iniciar()
     with closing(db.con()) as c:
         return [dict(r) for r in c.execute("SELECT * FROM incidencias WHERE crono_id=? ORDER BY creado DESC", (cid,))]
+
+
+def analisis(desde, hasta, transporte_id=None, base=None):
+    """Análisis de las incidencias del período (fecha en que se informaron): por tipo, transporte, base, día y quién informó."""
+    iniciar()
+    where, args = ["substr(creado, 1, 10) BETWEEN ? AND ?"], [desde, hasta]
+    with closing(db.con()) as c:
+        if transporte_id:
+            t = c.execute("SELECT nombre FROM transportes WHERE id=?", (transporte_id,)).fetchone()
+            where.append("transporte = ? COLLATE NOCASE"); args.append(t["nombre"] if t else "-")
+        if base:
+            where.append("base = ?"); args.append(base)
+        filas = [dict(r) for r in c.execute(f"SELECT * FROM incidencias WHERE {' AND '.join(where)} ORDER BY creado DESC", args)]
+
+    def contar(clave, extra=None):
+        out = {}
+        for f in filas:
+            k = (f.get(clave) or "").strip() or ("(sin transporte)" if clave == "transporte" else "(sin dato)")
+            x = out.setdefault(k, {"nombre": k, "n": 0, "bloqueo": 0, "tipos": {}})
+            x["n"] += 1
+            x["bloqueo"] += 1 if f.get("bloqueo") else 0
+            x["tipos"][f["tipo"]] = x["tipos"].get(f["tipo"], 0) + 1
+        lista = sorted(out.values(), key=lambda x: (-x["n"], x["nombre"]))
+        for x in lista:
+            x["principal"] = max(x["tipos"].items(), key=lambda kv: kv[1])[0] if x["tipos"] else ""
+        return lista
+
+    dias = {}
+    for f in filas:
+        dias[f["creado"][:10]] = dias.get(f["creado"][:10], 0) + 1
+    total = len(filas)
+    return {"ok": True, "desde": desde, "hasta": hasta, "tipos_posibles": TIPOS,
+            "kpis": {"total": total, "con_bloqueo": sum(1 for f in filas if f.get("bloqueo")),
+                     "cargas": len({(f["base"], f["carga"]) for f in filas}),
+                     "transportes": len({f["transporte"] for f in filas if f.get("transporte")}),
+                     "mail_fallo": sum(1 for f in filas if f.get("mail") and not str(f["mail"]).startswith("enviado")),
+                     "por_dia": round(total / max(1, len(dias)), 1) if dias else 0},
+            "por_tipo": contar("tipo"), "por_transporte": contar("transporte"), "por_base": contar("base"), "por_usuario": contar("usuario"),
+            "por_dia": [{"fecha": k, "n": v} for k, v in sorted(dias.items())],
+            "lista": [{k: f.get(k) for k in ("id", "creado", "usuario", "rol", "crono_id", "carga", "base", "transporte", "unidad", "chofer", "dni",
+                                              "tipo", "detalle", "bloqueo", "mail")} for f in filas[:1000]]}

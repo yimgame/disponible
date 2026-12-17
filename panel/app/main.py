@@ -453,6 +453,13 @@ def api_analisis_facturacion(req: Request, desde: str = "", hasta: str = "", bas
     return {"ok": True, **crono.facturacion(d, h, base or None)}
 
 
+@app.get(PREFIJO + "/api/analisis/incidencias")
+def api_analisis_incidencias(req: Request, desde: str = "", hasta: str = "", transporte: str = "", base: str = ""):
+    _requiere(req)
+    d, h = _rango(desde, hasta)
+    return incidencias.analisis(d, h, _int(transporte), base or None)
+
+
 @app.get(PREFIJO + "/api/analisis")
 def api_analisis(req: Request, desde: str = "", hasta: str = "", transporte: str = ""):
     _requiere(req)
