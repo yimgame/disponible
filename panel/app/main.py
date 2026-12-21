@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, choferes, crono, custodias, db, difusiones, gcg_api, incidencias, mensajes, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, custodias, db, difusiones, flota, gcg_api, incidencias, mensajes, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -252,6 +252,13 @@ async def api_preferencias(req: Request):
 def api_estado(req: Request, fecha: str = "", transporte: str = ""):
     _requiere(req)
     return logica.estado_dia(_fecha(fecha, db.hoy()), _int(transporte))
+
+
+@app.get(PREFIJO + "/api/flota")
+def api_flota(req: Request):
+    """Unidades del maestro (ABM de OTM) de cada transporte: chicas / semis / bitrenes, refri y seco."""
+    _requiere(req)
+    return flota.resumen()
 
 
 @app.get(PREFIJO + "/api/rango")
@@ -692,6 +699,7 @@ def consulta(req: Request, q: str = "", msg: str = ""):
             res["semaforo"] = logica.semaforo("chofer", dni, res["gcg"])
         else:
             res = {"tipo": "unidad", **logica.info_unidad(pat), "alertas": logica.alertas(pat)}
+            res["docs_otm"] = flota.documentos((res["unidad"] or {}).get("doc_vencido"))
             res["semaforo"] = logica.semaforo("unidad", pat, res["gcg"])
         if res.get("gcg"):
             res["gcg"]["docs"] = sorted(json.loads(res["gcg"]["documentos"] or "{}").items())

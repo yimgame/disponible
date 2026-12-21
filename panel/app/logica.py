@@ -850,7 +850,7 @@ def importar_unidades(filas, simular=True):
                     "pallets": int(pal) if pal and 0 < pal <= 60 else None, "kg_cap": num(f.get("kg")),
                     "ejes": int(num(f.get("ejes")) or 0) if (num(f.get("ejes")) or 0) <= 10 else None,
                     "satelital": _si(f.get("satelital")), "dedicado": _si(f.get("dedicado")),
-                    "bloqueado": _si(f.get("bloqueado")), "doc_vencido": _txt(f.get("doc_vencido"), 200) or None,
+                    "bloqueado": _si(f.get("bloqueado")), "doc_vencido": _txt(f.get("doc_vencido"), 2000) or None,
                     "fecha_expiracion": _fecha_iso(f.get("expiracion")) or None, "actualizado": db.ahora_iso()}
             r["leidas"] += 1
             r["actualizadas" if p in existentes else "nuevas"] += 1

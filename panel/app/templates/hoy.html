@@ -85,6 +85,17 @@
     </table></div>
   </section>
 
+  <section class="card" data-solapa="flota" data-titulo="Flota">
+    <h2>Flota de los transportes <span class="suave">— unidades del ABM de OTM (maestro de unidades)</span></h2>
+    <p class="suave" style="margin:.2rem 0 .6rem">Por capacidad del tipo de equipo: <b>chicas</b> 8 a 18 pallets (chasis, balancín) · <b>semis</b> 26 a 30 · <b>bitrenes</b> 36 o más (cada caja cuenta como una unidad).
+      Sin tractores; las bloqueadas van aparte. Sigue el filtro de transporte de arriba.</p>
+    <div class="tabla"><table>
+      <thead><tr><th rowspan="2">Transporte</th><th colspan="2" class="n">Chicas</th><th colspan="2" class="n">Semis</th><th colspan="2" class="n">Bitrenes</th><th rowspan="2" class="n">Otras</th><th rowspan="2" class="n">Total</th><th rowspan="2" class="n">Bloq.</th><th rowspan="2" class="n">Tractores</th></tr>
+        <tr><th class="n refri">Refri</th><th class="n seco">Seco</th><th class="n refri">Refri</th><th class="n seco">Seco</th><th class="n refri">Refri</th><th class="n seco">Seco</th></tr></thead>
+      <tbody id="t-flota"><tr><td colspan="12" class="vacio">Cargando…</td></tr></tbody>
+    </table></div>
+  </section>
+
   {% if gestion %}
   <section class="card" data-solapa="links" data-titulo="Transportes y cuotas">
     <h2>Transportes, links y cuotas</h2>
@@ -192,6 +203,22 @@ async function ver() {
   } catch (e) { $('estado').textContent = 'No se pudo actualizar (' + e.message + ')'; }
 }
 
+let FLOTA = null;
+async function cargarFlota() {
+  try { const r = await fetch(`${P}/api/flota`, { credentials: 'same-origin' }); const d = await r.json(); if (d.ok) FLOTA = d.filas; } catch {}
+  pintarFlota();
+}
+function pintarFlota() {
+  if (!FLOTA) { $('t-flota').innerHTML = '<tr><td colspan="12" class="vacio">No se pudo leer el maestro.</td></tr>'; return; }
+  const fT = $('f-tte').value, filas = FLOTA.filter(f => !fT || f.transporte === fT);
+  const K = ['chica_refri', 'chica_seco', 'semi_refri', 'semi_seco', 'bitren_refri', 'bitren_seco', 'otra', 'total', 'bloqueadas', 'tractores'];
+  const celdas = f => K.map(k => `<td class="n${k.endsWith('refri') ? ' refri' : k.endsWith('seco') ? ' seco' : ''}">${k === 'total' ? '<b>' + (f[k] || 0) + '</b>' : (f[k] || '—')}</td>`).join('');
+  if (!filas.length) { $('t-flota').innerHTML = '<tr><td colspan="12" class="vacio">Ningún transporte con nº de proveedor.</td></tr>'; return; }
+  const tot = {}; K.forEach(k => tot[k] = filas.reduce((s, f) => s + (f[k] || 0), 0));
+  $('t-flota').innerHTML = filas.map(f => `<tr><td>${esc(f.transporte)}</td>${celdas(f)}</tr>`).join('')
+    + (filas.length > 1 ? `<tr class="total"><td><b>Total</b></td>${celdas(tot)}</tr>` : '');
+}
+
 function pintar() {
   const fT = $('f-tte').value, tts = datos.transportes || [];
   const sel = $('f-tte'), prev = sel.value;
@@ -238,6 +265,7 @@ function pintar() {
     <td>${m.gcg_detalle ? (() => { const g = JSON.parse(m.gcg_detalle); return `<span class="gcg-mini" title="${esc(gcgTooltip(g))}" data-hist="${m.id}" role="button" tabindex="0">${gcgPartes(g).map(x => SEMA[x.color] || '⚪').join(' ')}</span>`; })() : ''}</td>
     <td>${esc(m.comentario)}</td></tr>`).join('')
     || '<tr><td colspan="11" class="vacio">Sin movimientos en estas fechas.</td></tr>';
+  if (FLOTA) pintarFlota();
 }
 
 function pintarUnidades() {
@@ -401,7 +429,7 @@ document.querySelectorAll('[data-vista]').forEach(b => b.addEventListener('click
   try { await fetch(P + '/api/preferencias', { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json' },
                                                body: JSON.stringify({ vista: b.dataset.vista }) }); } catch {}
 }));
-armarSolapas(); aplicarVista(VISTA);
+armarSolapas(); aplicarVista(VISTA); cargarFlota();
 
 document.querySelectorAll('[data-r]').forEach(b => b.addEventListener('click', () => rango(b.dataset.r)));
 $('btn-ver').addEventListener('click', ver); $('btn-csv').addEventListener('click', csv);
