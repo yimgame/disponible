@@ -1310,7 +1310,7 @@ def _transporte_token(token):
 def _mio(t):
     e = logica.estado_dia(db.hoy(), t["id"])
     with closing(db.con()) as c:
-        unis = [dict(r) for r in c.execute("""SELECT patente, tipo, pallets, bloqueado FROM unidades
+        unis = [dict(r) for r in c.execute("""SELECT patente, tipo, tipo_equipo, pallets, bloqueado FROM unidades
                                               WHERE nro_proveedor=? ORDER BY patente""", (t["nro_proveedor"] or "-",))]
     return {"ok": True, "transporte": t["nombre"], "tipo": t.get("tipo") or "transporte", "fecha": e["fecha"], "cuota": t["cuota_dia"],
             "estado": e["transportes"][0] if e["transportes"] else None, "filas": e["filas"], "unidades": unis,

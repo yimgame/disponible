@@ -343,13 +343,22 @@ function pintar(d) {
   $('sub').textContent = 'Hoy ' + d.fecha.split('-').reverse().join('/') + ' — cargá cada unidad que tengas para despachar';
   unidades = Object.fromEntries((d.unidades || []).map(u => [u.patente, u]));
   recientes = d.recientes || {};
-  // Sugerencias: primero los equipos que ya cargó (con su última carga), después el resto del maestro
-  const sug = Object.entries(recientes).map(([p, r]) => `<option value="${esc(p)}">Última vez: ${[r.patente2, r.patente3].filter(Boolean).map(esc).join(' + ') || 'solo'} · ${r.pallets || '?'} pl ${r.tipo || ''}${r.chofer_dni ? ' · chofer ' + esc(r.chofer_nombre || r.chofer_dni) : ''}</option>`)
-    .concat(Object.values(unidades).filter(u => !recientes[u.patente]).map(u => `<option value="${u.patente}">${u.tipo === 'refri' ? 'Refri' : 'Seco'} · ${u.pallets || '?'} pl${u.bloqueado ? ' · bloqueada' : ''}</option>`));
+  // Sugerencias según el tipo de equipo del maestro: Unidad 1 = lo que tira (tractor, chasis, balancín);
+  // Unidad 2 y 3 = lo que se engancha (semi, bitren, acoplado, porta contenedor). Lo que no está en el maestro va en las dos.
+  const te = p => ((unidades[p] || {}).tipo_equipo || '').toUpperCase();
+  const MOTRIZ = /^(TRACTOR|CHASIS|BALANCIN|CAMIONETA)/;
+  const esMotriz = p => MOTRIZ.test(te(p)), esRemolque = p => !!te(p) && !MOTRIZ.test(te(p));
+  const clase = p => { const t = te(p); return /^TRACTOR/.test(t) ? 'Tractor' : /^CHASIS/.test(t) ? 'Chasis' : /^BALANCIN/.test(t) ? 'Balancín'
+    : /^CAMIONETA/.test(t) ? 'Camioneta' : /^BITREN/.test(t) ? 'Bitren' : /^ACOPLADO/.test(t) ? 'Acoplado' : /PORTA/.test(t) ? 'Porta contenedor' : t ? 'Semi' : ''; };
+  const ficha = u => [clase(u.patente), u.tipo === 'refri' ? 'refri' : u.tipo === 'seco' ? 'seco' : '', u.pallets ? u.pallets + ' pl' : '', u.bloqueado ? 'bloqueada' : ''].filter(Boolean).join(' · ');
+  // Unidad 1: primero los equipos que ya cargó (con su última carga), después el resto del maestro
+  const sug = Object.entries(recientes).filter(([p]) => !esRemolque(p)).map(([p, r]) => `<option value="${esc(p)}">${clase(p) ? clase(p) + ' · ' : ''}Última vez: ${[r.patente2, r.patente3].filter(Boolean).map(esc).join(' + ') || 'solo'} · ${r.pallets || '?'} pl ${r.tipo || ''}${r.chofer_dni ? ' · chofer ' + esc(r.chofer_nombre || r.chofer_dni) : ''}</option>`)
+    .concat(Object.values(unidades).filter(u => !recientes[u.patente] && esMotriz(u.patente)).map(u => `<option value="${esc(u.patente)}">${esc(ficha(u))}</option>`));
   $('mis-unidades').innerHTML = sug.join('');
-  const rem = new Set(Object.values(recientes).flatMap(r => [r.patente2, r.patente3]).filter(Boolean));
-  Object.values(unidades).forEach(u => rem.add(u.patente));
-  $('mis-remolques').innerHTML = [...rem].map(p => `<option value="${esc(p)}">`).join('');
+  // Unidad 2 y 3: semis / bitrenes / acoplados (los que ya usó primero)
+  const rem = new Set(Object.values(recientes).flatMap(r => [r.patente2, r.patente3]).filter(p => p && !esMotriz(p)));
+  Object.values(unidades).forEach(u => { if (esRemolque(u.patente)) rem.add(u.patente); });
+  $('mis-remolques').innerHTML = [...rem].map(p => `<option value="${esc(p)}">${unidades[p] ? esc(ficha(unidades[p])) : ''}</option>`).join('');
   $('mis-choferes').innerHTML = (d.choferes || []).map(c => `<option value="${esc(c.dni)}">${esc(c.nombre || '')}</option>`).join('');
   const disp = d.filas.filter(f => f.estado === 'disponible'), usadas = d.filas.filter(f => f.estado === 'usada');
   const sum = (arr, t) => arr.filter(f => f.tipo === t);
