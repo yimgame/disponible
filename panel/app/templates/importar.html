@@ -17,18 +17,8 @@
   <div class="res"></div>
 </section>
 
-<section class="card imp" data-tipo="gcg">
-  <h2>2 · GCG (ExportaciónExcel)</h2>
-  <p class="suave">Trabajadores (por DNI) y vehículos (por dominio): estado (habilitado / inhabilitado / bloqueado), contratista y el vencimiento de cada documento.
-    Arma el <b>semáforo de choferes</b> (🟢 habilitado · 🟡 no habilitado sin críticos vencidos · 🔴 críticos vencidos = bloquea) con los
-    <a href="{{ P }}/gcg#criticos">documentos críticos</a>, y se usa para la consulta y para avisar al transporte al cargar.</p>
-  <div class="filtros"><label>Archivo (.xlsx) <input type="file" accept=".xlsx,.xls,.csv"></label>
-    <button type="button" class="revisar">🔍 Revisar</button><button type="button" class="pri importar" disabled>⬆ Importar</button></div>
-  <div class="res"></div>
-</section>
-
 <section class="card imp" data-tipo="bloqueados">
-  <h2>3 · Lista de bloqueados</h2>
+  <h2>2 · Lista de bloqueados</h2>
   <p class="suave">El <b>exporte de bloqueados de JDE</b> (ID vehículo, Tp veh, Descripcion de Bloqueo, Nº de prop) o cualquier planilla con una columna de <b>patente/dominio</b> y/o <b>DNI</b>, y opcionalmente <b>motivo</b>. La lista nueva <b>reemplaza</b> a la anterior
     que se volcó (los bloqueos manuales cargados en Consulta no se tocan).</p>
   <div class="filtros"><label>Archivo (.xlsx, .csv) <input type="file" accept=".xlsx,.xls,.csv"></label>
@@ -38,7 +28,7 @@
 </section>
 
 <section class="card imp" data-tipo="proveedores">
-  <h2>4 · Maestro de proveedores</h2>
+  <h2>3 · Maestro de proveedores</h2>
   <p class="suave">NRO DE PROVEEDOR, RAZON SOCIAL, CUIT y <b>JRT</b> (y si vienen: estado, tipo de servicio, mail, teléfono, provincia). El <b>JRT</b> de cada
     proveedor es a quien le llegan las solicitudes de liberación de ese transporte: tiene que haber un usuario con rol JRT con el mismo nombre (⚙ → Usuarios). Con esto se sabe de
     <b>quién es cada unidad</b> (por el nº de proveedor del maestro de unidades o de los bloqueados de JDE) y se completa solo el <b>CUIT</b> de los
@@ -49,7 +39,7 @@
 </section>
 
 <section class="card" id="jd">
-  <h2>5 · Custodias JD</h2>
+  <h2>4 · Custodias JD</h2>
   <p class="suave">El exporte de JD con <b>Nº de carga</b> (columna A, «viaje») y <b>Referencia</b> (columna D = la custodia). Completa la custodia
     de las cargas que ya están en el <a href="{{ P }}/crono">Crono</a>; las que no están se ignoran. Lo actualizan a cualquier hora: se puede subir
     las veces que haga falta. Queda en el Registro.</p>

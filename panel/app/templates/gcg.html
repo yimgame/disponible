@@ -13,7 +13,7 @@
   <p>{% if clave.cargada %}<span class="chip ok">✔ Cargada</span> terminada en <code>…{{ clave.final }}</code>
        {% if clave.desde_env %}<span class="suave">(viene del .env del servidor)</span>
        {% elif clave.actualizado %}<span class="suave">· guardada el {{ clave.actualizado[:16].replace('T', ' ') }}{% if clave.por %} por {{ clave.por }}{% endif %}</span>{% endif %}
-     {% else %}<span class="chip na">Sin cargar</span> <span class="suave">sin la key se usa solo el último exporte de GCG importado.</span>{% endif %}</p>
+     {% else %}<span class="chip na">Sin cargar</span> <span class="suave">sin la key no se pueden controlar los documentos.</span>{% endif %}</p>
   {% if admin %}
   <form method="post" class="filtros" autocomplete="off">
     <input type="hidden" name="accion" value="clave">
@@ -23,7 +23,7 @@
   </form>
   {% if clave.cargada and not clave.desde_env %}
   <form method="post" style="margin-top:.5rem"><input type="hidden" name="accion" value="borrar_clave">
-    <button class="chico mal" onclick="return confirm('¿Borrar la API key? El semáforo vuelve a salir solo del exporte.')">Borrar key</button></form>
+    <button class="chico mal" onclick="return confirm('¿Borrar la API key? Sin ella no se controlan los documentos.')">Borrar key</button></form>
   {% endif %}
   <p class="suave">Se guarda <b>cifrada</b> en la base (con una clave del servidor que vive en un archivo aparte): nunca se muestra entera ni sale del servidor.</p>
   {% else %}<p class="vacio">La key la carga un administrador.</p>{% endif %}
@@ -43,19 +43,16 @@
   <h2>3 · Cuándo se consulta</h2>
   <form method="post" class="filtros">
     <input type="hidden" name="accion" value="opciones">
-    <label class="switch"><input type="checkbox" name="vivo_en_carga" value="1" {{ 'checked' if vivo_en_carga }}> Consultar GCG en vivo cuando el transporte carga una unidad (unidad y chofer)</label>
     <label>Reusar la respuesta durante (horas) <input name="cache_horas" type="number" min="0" max="72" step="0.5" value="{{ cache_horas }}" style="width:6rem"></label>
     <button class="pri">Guardar</button>
   </form>
-  <p class="suave">Con la key cargada y esta opción prendida, al cargar se consulta GCG (y la respuesta se reusa las horas indicadas). Si GCG no responde,
-    se usa el último exporte importado, así la carga nunca se traba. Sin key, todo sale del exporte.</p>
+  <p class="suave">Los documentos se controlan siempre en vivo contra GCG (unidad y chofer, al cargar y en Consulta). Al cargar, la respuesta se reusa las horas indicadas (0 = consultar siempre); la Consulta pregunta siempre de nuevo. Si GCG no responde, la carga no se traba: queda «sin dato».</p>
 </section>
 
 <section class="card" id="criticos">
   <h2>4 · Documentos críticos</h2>
   <p class="suave">Si alguno está vencido, el chofer o la unidad quedan en <b>🔴 rojo</b>. Si GCG lo da por habilitado, un crítico vencido no cuenta
-    (es uno que ya no le pide). Se controla solo para sus <b>países</b> (AR, PY, BO…; vacío = todos). El <b>nombre</b> tiene que coincidir con la columna
-    del exporte de GCG; el <b>Nº GCG</b> es el código del catálogo que devuelve la API (sin él, en vivo no se puede controlar).</p>
+    (es uno que ya no le pide). Se controla solo para sus <b>países</b> (AR, PY, BO…; vacío = todos). El <b>Nº GCG</b> es el código del catálogo que devuelve la API (sin él, en vivo no se puede controlar).</p>
   <div class="tabla"><table>
     <thead><tr><th>Se controla a</th><th>Documento</th><th>Nº GCG</th><th>Países</th><th>Estado</th><th></th></tr></thead>
     <tbody>{% for d in criticos %}
@@ -80,19 +77,6 @@
   </form>
 </section>
 
-<section class="card">
-  <h2>5 · Semáforo según el último exporte de GCG</h2>
-  <div class="kpis">
-    <div class="kpi"><b>{{ res_choferes.verde }}</b><span>🟢 choferes verdes</span></div>
-    <div class="kpi u"><b>{{ res_choferes.amarillo }}</b><span>🟡 choferes amarillos</span></div>
-    <div class="kpi b"><b>{{ res_choferes.rojo }}</b><span>🔴 choferes rojos</span></div>
-    <div class="kpi"><b>{{ res_unidades.verde }}</b><span>🟢 unidades verdes</span></div>
-    <div class="kpi u"><b>{{ res_unidades.amarillo }}</b><span>🟡 unidades amarillas</span></div>
-    <div class="kpi b"><b>{{ res_unidades.rojo }}</b><span>🔴 unidades rojas</span></div>
-  </div>
-  <p class="suave">{% if res_choferes.actualizado %}Exporte del {{ res_choferes.actualizado[:10] }}.{% else %}Todavía no se importó un exporte de GCG.{% endif %}
-    La lista de choferes en rojo y amarillo está en <a href="{{ P }}/consulta">Consulta</a>. El exporte se importa en <a href="{{ P }}/importar">Importar</a>.</p>
-</section>
 
 <script>
 const P = "{{ P }}";

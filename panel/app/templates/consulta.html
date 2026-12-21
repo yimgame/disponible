@@ -5,7 +5,7 @@
 {% macro dmy(f) %}{{ f[8:10] }}/{{ f[5:7] }}/{{ f[0:4] }}{% endmacro %}
 {% macro sem(color) %}{% if color == 'verde' %}<span class="chip ok">🟢 Verde</span>{% elif color == 'amarillo' %}<span class="chip warn">🟡 Amarillo</span>{% elif color == 'rojo' %}<span class="chip bad">🔴 Rojo</span>{% else %}<span class="chip na">sin dato</span>{% endif %}{% endmacro %}
 <header><h1>Consulta de unidad o chofer</h1>
-  <p class="sub">Estado en el maestro de unidades, documentos de GCG y bloqueos. Lo mismo que se le avisa al transporte cuando la carga.</p></header>
+  <p class="sub">Datos del maestro de unidades, documentos en vivo de GCG y bloqueos. Lo mismo que se le avisa al transporte cuando la carga.</p></header>
 {% if msg %}<p class="aviso">{{ msg }}</p>{% endif %}
 <section class="card">
   <form method="get" class="filtros">
@@ -60,14 +60,6 @@
   {% endif %}
   {% else %}
   <p class="error">No se pudo consultar GCG en vivo: {{ res.vivo_error }}.</p>
-  {% if res.semaforo %}<p>Último exporte importado: {{ sem(res.semaforo.color) }} {{ res.semaforo.texto }}</p>{% endif %}
-  {% if res.gcg and res.gcg.docs %}
-  <details><summary class="suave">Documentos del exporte del {{ res.gcg.actualizado[:10] }}</summary>
-  <div class="tabla"><table>
-    <thead><tr><th>Documento</th><th>Vence / estado</th></tr></thead>
-    <tbody>{% for nombre, valor in res.gcg.docs %}<tr><td>{{ nombre }}</td><td>{{ valor }}</td></tr>{% endfor %}</tbody>
-  </table></div></details>
-  {% endif %}
   {% endif %}
 
   <h3>Bloqueos</h3>
@@ -92,25 +84,6 @@
 </section>
 {% endif %}
 
-<section class="card">
-  <h2>Semáforo de choferes (GCG)</h2>
-  {% if resumen.actualizado %}
-  <div class="kpis" style="margin-bottom:.8rem">
-    <div class="kpi"><b>{{ resumen.verde }}</b><span>🟢 verde · habilitados, críticos al día</span></div>
-    <div class="kpi u"><b>{{ resumen.amarillo }}</b><span>🟡 amarillo · no habilitados, sin críticos vencidos</span></div>
-    <div class="kpi b"><b>{{ resumen.rojo }}</b><span>🔴 rojo · críticos vencidos o dados de baja (bloquean)</span></div>
-  </div>
-  <details><summary>Ver los {{ resumen.lista|length }} en rojo y amarillo</summary>
-  <div class="tabla"><table>
-    <thead><tr><th>Estado</th><th>Chofer</th><th>DNI</th><th>Contratista</th><th>Motivo</th></tr></thead>
-    <tbody>{% for x in resumen.lista[:500] %}
-      <tr><td>{{ sem(x.color) }}</td><td>{{ x.nombre }}</td><td class="pat"><a href="?q={{ x.dni }}">{{ x.dni }}</a></td><td>{{ x.contratista or '' }}</td><td>{{ x.texto }}</td></tr>
-    {% endfor %}</tbody></table></div>
-  {% if resumen.lista|length > 500 %}<p class="vacio">Mostrando 500 de {{ resumen.lista|length }}.</p>{% endif %}
-  </details>
-  <p class="suave">Exporte de GCG del {{ resumen.actualizado[:10] }}. Críticos, países y API key en <a href="{{ P }}/gcg">GCG</a>.</p>
-  {% else %}<p class="vacio">Todavía no se importó el exporte de GCG.</p>{% endif %}
-</section>
 
 <section class="card">
   <h2>Bloqueos activos ({{ bloqueos|length }})</h2>

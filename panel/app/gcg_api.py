@@ -52,7 +52,7 @@ def activo():
 
 def en_carga():
     """¿Se consulta GCG en vivo cuando el transporte carga una unidad?"""
-    return activo() and secretos.get("gcg_vivo_en_carga", "1") == "1"
+    return activo()                              # siempre en vivo (el exporte de GCG ya no se usa)
 
 
 def cache_horas():

@@ -694,7 +694,7 @@ def consulta(req: Request, q: str = "", msg: str = ""):
     if q.strip():
         dni = logica.norm_dni(q)
         pat = logica.norm_patente(q)
-        # Documentos: SIEMPRE en vivo contra GCG, sin caché (el exporte importado solo si GCG no contesta).
+        # Documentos: SIEMPRE en vivo contra GCG, sin caché (el exporte de GCG ya no se usa).
         if dni and len(dni) >= 6 and not any(ch.isalpha() for ch in q):
             res = {"tipo": "chofer", **logica.info_chofer(dni)}
             tipo, clave = "chofer", dni
@@ -708,12 +708,8 @@ def consulta(req: Request, q: str = "", msg: str = ""):
             res["semaforo"] = {**vivo["semaforo"], "criticos": vivo["criticos"]}
         else:
             res["vivo_error"] = vivo.get("error") or "GCG no contestó"
-            res["semaforo"] = logica.semaforo(tipo, clave, res["gcg"], en_vivo=False)
-        if res.get("gcg"):
-            res["gcg"]["docs"] = sorted(json.loads(res["gcg"]["documentos"] or "{}").items())
     return plantillas.TemplateResponse(req, "consulta.html", {"u": u, "q": q, "res": res, "msg": msg, "hoy": db.hoy(),
-                                                              "bloqueos": logica.bloqueos(), "gcg_vivo": gcg_api.activo(),
-                                                              "resumen": logica.resumen_gcg()})
+                                                              "bloqueos": logica.bloqueos(), "gcg_vivo": gcg_api.activo()})
 
 
 @app.get(PREFIJO + "/api/gcg/{tipo}/{clave}")
@@ -735,8 +731,7 @@ def gcg_pagina(req: Request, msg: str = "", error: str = ""):
         "u": u, "msg": msg, "error": error, "criticos": logica.criticos(solo_activos=False), "catalogo": gcg_api.CATALOGO,
         "clave": {"cargada": bool(k), "final": k[-4:] if k else "", "desde_env": bool(k) and not secretos.get_secreto("gcg_api_key"),
                   "actualizado": inf.get("actualizado"), "por": inf.get("por")},
-        "vivo_en_carga": secretos.get("gcg_vivo_en_carga", "1") == "1", "cache_horas": gcg_api.cache_horas(),
-        "res_choferes": logica.resumen_gcg("chofer"), "res_unidades": logica.resumen_gcg("unidad")})
+        "cache_horas": gcg_api.cache_horas()})
 
 
 @app.post(PREFIJO + "/gcg")
@@ -759,7 +754,6 @@ async def gcg_post(req: Request):
         secretos.set_secreto("gcg_api_key", "", u["usuario"])
         msg = "API key borrada."
     elif accion == "opciones":
-        secretos.poner("gcg_vivo_en_carga", "1" if f.get("vivo_en_carga") == "1" else "0", u["usuario"])
         try:
             secretos.poner("gcg_cache_horas", str(max(0.0, min(72.0, float(f.get("cache_horas") or 6)))), u["usuario"])
         except ValueError:

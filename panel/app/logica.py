@@ -279,7 +279,7 @@ def _alertas_semaforo(tipo, clave, g, en_vivo, fresco=False, forzar_vivo=False, 
     elif sem["color"] == "amarillo":
         out.append({"nivel": "aviso", "texto": f"{quien} en AMARILLO{cual}: {sem['texto']}"})
     elif sem["color"] == "sin_dato" and tipo == "chofer":
-        out.append({"nivel": "aviso", "texto": "El chofer no figura en el último exporte de GCG"})
+        out.append({"nivel": "aviso", "texto": "No se pudo consultar el chofer en GCG"})
     if sem.get("proximos"):
         out.append({"nivel": "aviso", "texto": ("Críticos por vencer: " if tipo == "chofer" else f"Críticos de la unidad por vencer{cual}: ")
                     + ", ".join(sem["proximos"])})
@@ -290,7 +290,7 @@ def _alertas_semaforo(tipo, clave, g, en_vivo, fresco=False, forzar_vivo=False, 
 
 def semaforo(tipo, clave, g=None, en_vivo=True, fresco=False, forzar_vivo=False):
     """Semáforo de un chofer (DNI) o una unidad (dominio): en vivo contra la API de GCG si está configurada
-    (con caché), si no —o si GCG no responde— desde el último exporte importado."""
+    (con caché). Si GCG no responde: «sin dato» (el exporte de GCG ya no se importa)."""
     from . import gcg_api                      # import local: gcg_api usa este módulo
     if en_vivo and (gcg_api.activo() if forzar_vivo else gcg_api.en_carga()):
         r = gcg_api.consultar(tipo, clave, usar_cache=not fresco)
