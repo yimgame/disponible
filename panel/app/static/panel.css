@@ -149,7 +149,5 @@ body.vista-solapas [data-solapa].activa { border-top-left-radius: 0; }
 .chat-globo[hidden] { display: none !important; }
 button.chat-carga { white-space: nowrap; } button.chat-carga.tiene { border-color: var(--accent); }
 
-/* Flota (maestro OTM) y documentos de la unidad en la consulta */
+/* Flota (maestro OTM) */
 #t-flota tr.total td { border-top: 2px solid var(--borde, #444); }
-table.docs-otm tr.vencido td { color: #ff8a80; }
-table.docs-otm td { padding-top: .25rem; padding-bottom: .25rem; }

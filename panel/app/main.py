@@ -694,13 +694,21 @@ def consulta(req: Request, q: str = "", msg: str = ""):
     if q.strip():
         dni = logica.norm_dni(q)
         pat = logica.norm_patente(q)
+        # Documentos: SIEMPRE en vivo contra GCG, sin caché (el exporte importado solo si GCG no contesta).
         if dni and len(dni) >= 6 and not any(ch.isalpha() for ch in q):
-            res = {"tipo": "chofer", **logica.info_chofer(dni), "alertas": logica.alertas(None, dni)}
-            res["semaforo"] = logica.semaforo("chofer", dni, res["gcg"])
+            res = {"tipo": "chofer", **logica.info_chofer(dni)}
+            tipo, clave = "chofer", dni
         else:
-            res = {"tipo": "unidad", **logica.info_unidad(pat), "alertas": logica.alertas(pat)}
-            res["docs_otm"] = flota.documentos((res["unidad"] or {}).get("doc_vencido"))
-            res["semaforo"] = logica.semaforo("unidad", pat, res["gcg"])
+            res = {"tipo": "unidad", **logica.info_unidad(pat)}
+            tipo, clave = "unidad", pat
+        vivo = gcg_api.consultar(tipo, clave, usar_cache=False) if gcg_api.activo() else {"ok": False, "error": "No hay API key de GCG cargada."}
+        res["alertas"] = logica.alertas(clave if tipo == "unidad" else None, clave if tipo == "chofer" else None, forzar_vivo=True)
+        if vivo.get("ok"):
+            res["vivo"] = vivo
+            res["semaforo"] = {**vivo["semaforo"], "criticos": vivo["criticos"]}
+        else:
+            res["vivo_error"] = vivo.get("error") or "GCG no contestó"
+            res["semaforo"] = logica.semaforo(tipo, clave, res["gcg"], en_vivo=False)
         if res.get("gcg"):
             res["gcg"]["docs"] = sorted(json.loads(res["gcg"]["documentos"] or "{}").items())
     return plantillas.TemplateResponse(req, "consulta.html", {"u": u, "q": q, "res": res, "msg": msg, "hoy": db.hoy(),

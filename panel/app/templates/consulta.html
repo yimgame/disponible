@@ -1,21 +1,5 @@
 {% extends "base.html" %}
-{% block titulo %}Consulta · Disponible<script>
-const bv = document.getElementById("b-vivo");
-if (bv) bv.onclick = async () => {
-  const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-  const v = document.getElementById("vivo"); v.innerHTML = '<p class="vacio">Consultando GCG…</p>'; bv.disabled = true;
-  try {
-    const r = await fetch(`{{ P }}/api/gcg/${bv.dataset.tipo}/${encodeURIComponent(bv.dataset.clave)}?fresco=1`, { credentials: "same-origin" }); const d = await r.json();
-    if (!d.ok) throw new Error(d.error || "error");
-    const chip = { verde: '<span class="chip ok">🟢 Verde</span>', amarillo: '<span class="chip warn">🟡 Amarillo</span>', rojo: '<span class="chip bad">🔴 Rojo</span>' }[d.semaforo.color];
-    v.innerHTML = `<p class="aviso">En vivo (${esc(d.nombre || "")}${d.pais ? " · " + esc(d.pais) : ""}): ${chip} ${esc(d.semaforo.texto)}</p>` +
-      `<div class="tabla"><table><thead><tr><th>Documento crítico</th><th>Vence</th><th>Estado</th></tr></thead><tbody>` +
-      d.criticos.map((c) => `<tr><td>${esc(c.documento)}</td><td>${esc(c.fecha ? c.fecha.split("-").reverse().join("/") : "—")}</td><td>${esc(c.estado)}</td></tr>`).join("") + `</tbody></table></div>`;
-  } catch (e) { v.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
-  bv.disabled = false;
-};
-</script>
-{% endblock %}
+{% block titulo %}Consulta · Disponible{% endblock %}
 {% block contenido %}
 {% set gestion = 'gestion' in u.puede %}
 {% macro dmy(f) %}{{ f[8:10] }}/{{ f[5:7] }}/{{ f[0:4] }}{% endmacro %}
@@ -45,55 +29,46 @@ if (bv) bv.onclick = async () => {
     <tr><th>Tipo</th><td class="{{ x.tipo }}">{{ 'Refrigerado' if x.tipo == 'refri' else 'Seco' }} <span class="suave">{{ x.tipo_equipo or '' }}</span></td></tr>
     <tr><th>Capacidad</th><td>{{ x.pallets or '—' }} pallets{% if x.kg_cap %} · {{ x.kg_cap|int }} kg{% endif %}{% if x.ejes %} · {{ x.ejes }} ejes{% endif %}</td></tr>
     <tr><th>Bloqueado</th><td>{% if x.bloqueado %}<span class="chip bad">Sí</span>{% else %}<span class="chip ok">No</span>{% endif %}</td></tr>
-    <tr><th>Documentos del ABM</th><td>{% if res.docs_otm %}
-      <details><summary class="suave">Solo referencia — no se usan para controlar (los documentos van en vivo por GCG). Ver los {{ res.docs_otm|length }}</summary>
-      <div class="tabla"><table class="docs-otm">
-        <thead><tr><th>Cód.</th><th>Documento</th><th>Vence según el ABM</th></tr></thead>
-        <tbody>{% for d in res.docs_otm %}<tr>
-          <td class="suave">{{ d.cod }}</td><td>{{ d.nombre }}</td><td>{{ dmy(d.vence) if d.vence else 'sin vencimiento' }}</td></tr>{% endfor %}</tbody>
-      </table></div></details>
-      {% else %}<span class="suave">—</span>{% endif %}</td></tr>
     <tr><th>Satelital / dedicado</th><td>{{ 'Sí' if x.satelital else 'No' }} / {{ 'Sí' if x.dedicado else 'No' }}</td></tr>
     <tr><th>Actualizado</th><td class="suave">{{ x.actualizado[:16].replace('T', ' ') }}</td></tr>
   </table></div>
   {% else %}<p class="vacio">No está en el maestro de unidades (importalo en <a href="{{ P }}/importar">Importar</a>).</p>{% endif %}
   {% endif %}
 
-  {% if res.semaforo %}
-  <h3>Control de documentos (GCG)</h3>
-  <p>{{ sem(res.semaforo.color) }} {{ res.semaforo.texto }} <span class="suave">· {{ res.semaforo.fuente }}</span></p>
-  {% if res.semaforo.criticos %}
+  <h3>Documentos (GCG en vivo)</h3>
+  {% if res.vivo %}{% set v = res.vivo %}
+  <p>{{ sem(v.semaforo.color) }} {{ v.semaforo.texto }}{% if v.nombre %} <span class="suave">· {{ v.nombre }}{% if v.pais %} · {{ v.pais }}{% endif %}</span>{% endif %}
+    · <a href="?q={{ q|urlencode }}">🔄 Volver a consultar</a></p>
+  {% if v.contratista and v.contratista.nombre %}<p class="suave" style="margin:.2rem 0">Contratista: {{ v.contratista.nombre }}{% if v.contratista.cuit %} · CUIT {{ v.contratista.cuit }}{% endif %}</p>{% endif %}
+  {% if v.criticos %}
   <div class="tabla"><table>
     <thead><tr><th>Documento crítico</th><th>Vence</th><th>Estado</th></tr></thead>
-    <tbody>{% for d in res.semaforo.criticos %}
+    <tbody>{% for d in v.criticos %}
       <tr><td>{{ d.documento }}</td><td>{{ dmy(d.fecha) if d.fecha else '—' }}</td>
         <td>{% if d.estado in ('vencido', 'falta') %}<span class="chip bad">✖ {{ d.estado }}</span>{% elif d.estado == 'por vencer' %}<span class="chip warn">⚠ por vencer</span>
             {% elif d.estado == 'vigente' %}<span class="chip ok">✔ vigente</span>{% else %}<span class="chip na">{{ d.estado }}</span>{% endif %}</td></tr>
     {% endfor %}</tbody></table></div>
   {% endif %}
-  {% if gcg_vivo %}
-  <p style="margin-top:.6rem"><button type="button" class="chico" id="b-vivo" data-tipo="{{ res.tipo }}" data-clave="{{ res.dni if res.tipo == 'chofer' else res.patente }}">🔄 Consultar ahora en GCG (en vivo)</button></p>
-  <div id="vivo"></div>
+  {% if v.documentos %}
+  <details style="margin-top:.5rem"{% if v.documentos|rejectattr('estado')|list %} open{% endif %}><summary>Todos los documentos en GCG ({{ v.documentos|length }})</summary>
+  <div class="tabla"><table>
+    <thead><tr><th>Nº</th><th>Documento</th><th>Vence</th><th>Estado</th></tr></thead>
+    <tbody>{% for d in v.documentos|sort(attribute='estado') %}
+      <tr><td class="suave">{{ d.numero }}</td><td>{{ d.documento }}</td><td>{{ dmy(d.fecha) if d.fecha else '—' }}</td>
+        <td>{% if d.estado %}<span class="chip ok">✔ ok</span>{% else %}<span class="chip bad">✖ vencido / falta</span>{% endif %}</td></tr>
+    {% endfor %}</tbody></table></div></details>
   {% endif %}
-  {% endif %}
-
-  <h3>GCG — exporte</h3>
-  {% if res.gcg %}{% set g = res.gcg %}
-  <p><b>{{ g.nombre }}</b>{% if g.cuil %} · CUIL {{ g.cuil }}{% endif %} ·
-    {% if g.estado == 'HABILITADO' %}<span class="chip ok">Habilitado</span>{% else %}<span class="chip bad">{{ (g.estado or 'sin estado')|capitalize }}</span>{% endif %}
-    {% if g.contratista %}<br><span class="suave">Contratista: {{ g.contratista }}{% if g.subcontratista %} · subcontratista: {{ g.subcontratista }}{% endif %}</span>{% endif %}</p>
-  {% if g.docs %}
+  {% else %}
+  <p class="error">No se pudo consultar GCG en vivo: {{ res.vivo_error }}.</p>
+  {% if res.semaforo %}<p>Último exporte importado: {{ sem(res.semaforo.color) }} {{ res.semaforo.texto }}</p>{% endif %}
+  {% if res.gcg and res.gcg.docs %}
+  <details><summary class="suave">Documentos del exporte del {{ res.gcg.actualizado[:10] }}</summary>
   <div class="tabla"><table>
     <thead><tr><th>Documento</th><th>Vence / estado</th></tr></thead>
-    <tbody>{% for nombre, valor in g.docs %}
-      {% set f = valor|string %}
-      {% set iso = (f[6:10] ~ '-' ~ f[3:5] ~ '-' ~ f[0:2]) if (f|length == 10 and f[2] in '-/') else (f[0:10] if (f|length >= 10 and f[4] == '-') else '') %}
-      <tr><td>{{ nombre }}</td><td>{% if iso and iso < hoy %}<span class="chip bad">vencido {{ f }}</span>{% elif iso %}{{ f }}{% else %}{{ f }}{% endif %}</td></tr>
-    {% endfor %}</tbody>
-  </table></div>
+    <tbody>{% for nombre, valor in res.gcg.docs %}<tr><td>{{ nombre }}</td><td>{{ valor }}</td></tr>{% endfor %}</tbody>
+  </table></div></details>
   {% endif %}
-  <p class="suave">Exporte de GCG del {{ g.actualizado[:10] }}.</p>
-  {% else %}<p class="vacio">No figura en el último exporte de GCG importado.</p>{% endif %}
+  {% endif %}
 
   <h3>Bloqueos</h3>
   {% if res.bloqueos %}
