@@ -233,15 +233,22 @@ def por_crono(crono_ids):
     return {r["crono_id"]: {**estado(r), "empresa": r["empresa"], "movil": movil_txt(r), "id": r["id"]} for r in regs}
 
 
+def _dia(r):
+    """Día de la custodia (o de la carga si no tiene; o el de registro)."""
+    return (r.get("fecha") or r.get("fecha_p_iso") or (r.get("creado") or "")[:10] or "")[:10]
+
+
+def _vigente(r):
+    return _dia(r) >= db.hoy()
+
+
 def de_empresa(tid, marcar_visto=True):
-    """Lo que ve la empresa de custodia en su app: sus cargas pendientes de móvil y las de los últimos días."""
-    from datetime import date, timedelta
+    """Lo que ve la empresa de custodia en su app: SOLO sus cargas de hoy y a futuro (las de ayer ya no las ve)."""
     iniciar()
-    desde = (date.fromisoformat(db.hoy()) - timedelta(days=3)).isoformat()
     with closing(db.con()) as c, c:
-        regs = [dict(r) for r in c.execute("""SELECT * FROM custodias WHERE empresa_id=? AND (movil_confirmado IS NULL
-                     OR COALESCE(fecha, fecha_p_iso, substr(creado, 1, 10)) >= ?) ORDER BY COALESCE(fecha, fecha_p_iso), hora, carga LIMIT 300""",
-                                              (tid, desde))]
+        regs = [dict(r) for r in c.execute("""SELECT * FROM custodias WHERE empresa_id=?
+                     AND COALESCE(fecha, fecha_p_iso, substr(creado, 1, 10)) >= ? ORDER BY COALESCE(fecha, fecha_p_iso), hora, carga LIMIT 300""",
+                                              (tid, db.hoy()))]
         if marcar_visto:
             ahora = db.ahora_iso()
             for r in regs:
@@ -261,6 +268,8 @@ def confirmar_movil(t, cid, datos):
     """La empresa de custodia confirma el móvil: patente + DNI (y nombre) del chofer y del acompañante. Sin GCG ni bloqueos."""
     with closing(db.con()) as c:
         r = c.execute("SELECT * FROM custodias WHERE id=? AND empresa_id=?", (int(cid), t["id"])).fetchone()
+    if r and not _vigente(dict(r)):
+        raise logica.Error("Esa custodia ya pasó: no se puede cambiar.")
     if not r:
         raise logica.Error("Esa carga no es de tu empresa.")
     pat = logica.norm_patente(datos.get("patente"))
@@ -361,6 +370,8 @@ def rechazar(t, cid, motivo):
         raise logica.Error("Poné el motivo (ej. no tenemos móvil disponible para ese horario).")
     with closing(db.con()) as c:
         r = c.execute("SELECT * FROM custodias WHERE id=? AND empresa_id=?", (int(cid), t["id"])).fetchone()
+    if r and not _vigente(dict(r)):
+        raise logica.Error("Esa custodia ya pasó: no se puede cambiar.")
     if not r:
         raise logica.Error("Esa carga no es de tu empresa.")
     ahora = db.ahora_iso()
