@@ -1395,19 +1395,29 @@ async def publico_difusion_responder(token: str, did: int, req: Request):
 def publico_alertas(token: str, patente: str = "", patente2: str = "", patente3: str = "", dni: str = "", config: str = ""):
     t = _transporte_token(token)
     pats = [logica.norm_patente(x) for x in (patente, patente2, patente3) if logica.patente_valida(logica.norm_patente(x))]
-    u = logica.info_unidad(pats[-1])["unidad"] if pats else None
-    al = logica.alertas(pats, dni, transporte=t) if pats or dni else []
-    # Documentación en GCG de cada unidad y del chofer (lo mismo que ve el analista), mientras completa el formulario.
-    # De lo que no es suyo no se muestra nada.
-    ajenas = {p for p in pats if any(a.get("dueno") and p in a["texto"] for a in al)}
-    chofer_ajeno = any(a.get("dueno") and "chofer" in a["texto"].lower() for a in al)
+    # Cada transporte ve SOLO lo suyo: de una unidad o un chofer que no es suyo se dice eso y nada más (ni bloqueos,
+    # ni documentos, ni semáforo, ni tipo/pallets del maestro).
+    duenos, ajenas = [], set()
+    for p in pats:
+        d = logica.dueno_unidad(p, t)
+        if d:
+            duenos.append(d)
+            if d.get("dueno"):
+                ajenas.add(p)
+    dch = logica.dueno_chofer(dni, t) if dni else None
+    chofer_ajeno = bool(dch and dch.get("dueno"))
+    propias = [p for p in pats if p not in ajenas]
+    dni_ok = logica.norm_dni(dni) if dni and not chofer_ajeno else None
+    al = duenos + ([dch] if dch else [])
+    if propias or dni_ok:
+        al += [a for a in logica.alertas(propias, dni_ok, transporte=t) if not a.get("dueno")]
+    u = logica.info_unidad(pats[-1])["unidad"] if pats and pats[-1] not in ajenas else None
     roles = (logica.CONFIGURACIONES.get(config) or (None, []))[1]
     equipo = [(p, roles[i] if i < len(roles) else f"Unidad {i + 1}") for i, p in enumerate(pats) if p not in ajenas]
-    dni_ok = logica.norm_dni(dni) if dni and not chofer_ajeno else None
     gcg = logica.detalle_gcg(equipo, dni_ok) if (equipo or dni_ok) else None
     return {"alertas": al, "gcg": gcg,
             "unidad": {k: u[k] for k in ("tipo", "pallets", "tipo_equipo")} if u else None,
-            "clases": {p: logica.clase_equipo(p) for p in pats}}
+            "clases": {p: logica.clase_equipo(p) for p in propias}}
 
 
 def _crono_tte(t):
