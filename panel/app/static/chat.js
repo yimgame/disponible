@@ -34,6 +34,7 @@
     .chat .burbuja .de { font-size: .75rem; font-weight: 700; color: var(--muted); display: flex; gap: .6rem; justify-content: space-between; }
     .chat .burbuja .tx { white-space: pre-wrap; word-break: break-word; }
     .chat .burbuja.tte .de b { color: var(--refri); }
+    .chat .sep-tte { align-self: stretch; text-align: center; font-size: .78rem; color: var(--muted); border-top: 1px dashed var(--line); padding-top: .3rem; margin: .3rem 0; }
     .chat .pie { border-top: 1px solid var(--line); padding: .6rem .9rem; display: grid; gap: .4rem; }
     .chat .pie textarea { width: 100%; min-height: 2.6rem; max-height: 8rem; resize: vertical; font: inherit; padding: .5rem; border-radius: 10px;
       border: 1px solid var(--line); background: var(--bg); color: var(--fg); box-sizing: border-box; }
@@ -97,6 +98,7 @@
       <div class="tx">${esc(m.texto)}</div></div>`;
   }
 
+  let TTE = null;
   async function traer(primera) {
     if (!HILO) return;
     const hilo = HILO;
@@ -104,11 +106,16 @@
       const r = await pedir(`/mensajes/hilo/${encodeURIComponent(hilo)}${primera ? "" : "?desde=" + ULT}`);
       if (hilo !== HILO) return;
       const c = DLG.querySelector("#ch-cuerpo");
-      if (primera) { DLG.querySelector("#ch-tit").textContent = r.titulo; c.innerHTML = r.mensajes.length ? "" : '<p class="vacio" id="ch-vacio">Todavía no hay mensajes. Escribí el primero.</p>'; }
+      if (primera) { TTE = null; DLG.querySelector("#ch-tit").textContent = r.titulo; c.innerHTML = r.mensajes.length ? "" : '<p class="vacio" id="ch-vacio">Todavía no hay mensajes. Escribí el primero.</p>'; }
       if (r.mensajes.length) {
         const v = c.querySelector("#ch-vacio"); if (v) v.remove();
         const abajo = c.scrollHeight - c.scrollTop - c.clientHeight < 80;
-        c.insertAdjacentHTML("beforeend", r.mensajes.filter((m) => !c.querySelector(`[data-id="${m.id}"]`)).map(burbuja).join(""));
+        c.insertAdjacentHTML("beforeend", r.mensajes.filter((m) => !c.querySelector(`[data-id="${m.id}"]`)).map((m) => {
+          // panel: cuando la carga pasa a otro transporte, separador (el transporte nuevo no ve lo anterior)
+          let sep = "";
+          if (m.tte && TTE !== m.tte) { sep = TTE !== null ? `<div class="sep-tte">🔀 La carga pasa a <b>${esc(m.tte)}</b> — no ve lo de arriba</div>` : ""; TTE = m.tte; }
+          return sep + burbuja(m);
+        }).join(""));
         ULT = r.mensajes[r.mensajes.length - 1].id;
         if (primera || abajo) c.scrollTop = c.scrollHeight;
         sondear();

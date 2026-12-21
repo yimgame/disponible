@@ -5,6 +5,9 @@ Hilos (id de texto):
 - "carga-<nº>"  : por carga del crono (la ven el panel y el transporte que tiene esa carga, en el crono o el histórico).
 - "tte-<id>"    : general de un transporte con sus analistas.
 - "equipo"      : interno del panel (los transportes no lo ven).
+Cambio de transporte (2026-12-21): cada mensaje de un hilo de carga guarda el transporte que tenía la carga al
+escribirse (tte_id). Un transporte ve SOLO los mensajes de cuando la carga era suya: si se la pasan a otro, el nuevo
+arranca con el chat vacío y el anterior deja de verlo. El panel ve todo, con un separador «pasa a …».
 No leídos: cada lector («u:<usuario>» o «t:<transporte_id>») guarda hasta qué mensaje leyó en cada hilo. El panel es una
 bandeja de equipo: cada usuario ve todos los hilos y lleva su propia marca de leído.
 """
@@ -25,7 +28,7 @@ CREATE TABLE IF NOT EXISTS hilos (
     id TEXT PRIMARY KEY, tipo TEXT NOT NULL, ref TEXT, titulo TEXT, creado TEXT NOT NULL, ultimo_id INTEGER, ultimo_en TEXT);
 CREATE TABLE IF NOT EXISTS mensajes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, hilo TEXT NOT NULL, autor TEXT NOT NULL, autor_nombre TEXT, lado TEXT NOT NULL,
-    texto TEXT NOT NULL, creado TEXT NOT NULL);
+    texto TEXT NOT NULL, creado TEXT NOT NULL, tte_id INTEGER);
 CREATE INDEX IF NOT EXISTS mensajes_hilo ON mensajes(hilo, id);
 CREATE INDEX IF NOT EXISTS mensajes_autor ON mensajes(autor, id);
 CREATE TABLE IF NOT EXISTS leidos (
@@ -49,6 +52,13 @@ def iniciar():
     with closing(con()) as c, c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(ESQUEMA)
+        if "tte_id" not in {r[1] for r in c.execute("PRAGMA table_info(mensajes)")}:
+            c.execute("ALTER TABLE mensajes ADD COLUMN tte_id INTEGER")
+            # lo anterior: el transporte que escribió, o el que tiene hoy la carga
+            for hilo, in c.execute("SELECT DISTINCT hilo FROM mensajes WHERE hilo LIKE 'carga-%'").fetchall():
+                tid = transporte_de_carga(hilo[6:])
+                c.execute("""UPDATE mensajes SET tte_id = CASE WHEN autor LIKE 't:%' THEN CAST(substr(autor, 3) AS INTEGER) ELSE ? END
+                             WHERE hilo=?""", (tid, hilo))
 
 
 def respaldar(destino):
@@ -68,6 +78,18 @@ def _carga_filas(numero):
             filas = [dict(r) for r in c.execute("""SELECT base, carga, transporte_id, transporte, fecha_p FROM crono_historico
                                                    WHERE carga=? ORDER BY id DESC LIMIT 3""", (numero,))]
     return filas
+
+
+def transporte_de_carga(numero):
+    """Id del transporte que tiene hoy la carga (crono; si ya pasó, el histórico); None si no tiene."""
+    return next((f["transporte_id"] for f in _carga_filas(numero) if f.get("transporte_id")), None)
+
+
+def _tte_lector(lector, hilo):
+    """Si el lector es un transporte y el hilo es de carga → su id (para filtrar los mensajes); si no, None (ve todo)."""
+    if lector.startswith("t:") and hilo.startswith("carga-"):
+        return int(lector[2:])
+    return None
 
 
 def _cargas_de(transporte_id):
@@ -126,12 +148,15 @@ def escribir(hilo, autor, autor_nombre, lado, texto):
         raise Error(f"El mensaje es muy largo (máximo {MAX_TEXTO} letras).")
     tipo, ref, titulo = describir(hilo)
     ahora = db.ahora_iso()
+    tte_id = None
+    if tipo == "carga":
+        tte_id = int(autor[2:]) if autor.startswith("t:") else transporte_de_carga(ref)
     with closing(con()) as c, c:
         desde = (db.ahora() - timedelta(seconds=60)).isoformat(timespec="seconds")
         if c.execute("SELECT COUNT(*) FROM mensajes WHERE autor=? AND creado > ?", (autor, desde)).fetchone()[0] >= POR_MINUTO:
             raise Error("Mandaste muchos mensajes seguidos: esperá un minuto.")
-        mid = c.execute("INSERT INTO mensajes (hilo, autor, autor_nombre, lado, texto, creado) VALUES (?,?,?,?,?,?)",
-                        (hilo, autor, (autor_nombre or "")[:80], lado, texto, ahora)).lastrowid
+        mid = c.execute("INSERT INTO mensajes (hilo, autor, autor_nombre, lado, texto, creado, tte_id) VALUES (?,?,?,?,?,?,?)",
+                        (hilo, autor, (autor_nombre or "")[:80], lado, texto, ahora, tte_id)).lastrowid
         c.execute("""INSERT INTO hilos (id, tipo, ref, titulo, creado, ultimo_id, ultimo_en) VALUES (?,?,?,?,?,?,?)
                      ON CONFLICT (id) DO UPDATE SET titulo=excluded.titulo, ultimo_id=excluded.ultimo_id, ultimo_en=excluded.ultimo_en""",
                   (hilo, tipo, ref, titulo, ahora, mid, ahora))
@@ -147,32 +172,45 @@ def _marcar(c, hilo, lector, mid):
 def leer(hilo, lector, desde=0, marcar=True):
     """Mensajes del hilo (desde el id «desde», exclusivo; los últimos 300 si es 0) y lo marca leído."""
     tipo, ref, titulo = describir(hilo)
+    tl = _tte_lector(lector, hilo)
+    solo = " AND tte_id=?" if tl is not None else ""
+    extra = (tl,) if tl is not None else ()
     with closing(con()) as c, c:
         if desde:
-            filas = [dict(r) for r in c.execute("SELECT * FROM mensajes WHERE hilo=? AND id>? ORDER BY id", (hilo, desde))]
+            filas = [dict(r) for r in c.execute(f"SELECT * FROM mensajes WHERE hilo=? AND id>?{solo} ORDER BY id", (hilo, desde, *extra))]
         else:
-            filas = [dict(r) for r in c.execute("SELECT * FROM mensajes WHERE hilo=? ORDER BY id DESC LIMIT 300", (hilo,))][::-1]
+            filas = [dict(r) for r in c.execute(f"SELECT * FROM mensajes WHERE hilo=?{solo} ORDER BY id DESC LIMIT 300", (hilo, *extra))][::-1]
         if marcar and filas:
             _marcar(c, hilo, lector, filas[-1]["id"])
+    nombres = {}
     for f in filas:
         f["mio"] = f["autor"] == lector
+        if tl is not None:
+            f.pop("tte_id", None)                # al transporte no se le dice nada de otros
+        elif f.get("tte_id"):
+            if f["tte_id"] not in nombres:
+                nombres[f["tte_id"]] = (_transporte(f["tte_id"]) or {}).get("nombre", f"transporte {f['tte_id']}")
+            f["tte"] = nombres[f["tte_id"]]
     return {"hilo": hilo, "tipo": tipo, "titulo": titulo, "mensajes": filas}
 
 
 def _no_leidos_sql(filtro=""):
+    # un transporte (lector «t:<id>») no cuenta los mensajes de carga de cuando la carga era de otro
     return f"""SELECT m.hilo, COUNT(*) n FROM mensajes m LEFT JOIN leidos l ON l.hilo=m.hilo AND l.lector=?
-               WHERE m.id > COALESCE(l.ultimo_id, 0) AND m.autor<>? {filtro} GROUP BY m.hilo"""
+               WHERE m.id > COALESCE(l.ultimo_id, 0) AND m.autor<>?
+                 AND (? NOT LIKE 't:%' OR m.hilo NOT LIKE 'carga-%' OR m.tte_id = CAST(substr(?, 3) AS INTEGER)) {filtro}
+               GROUP BY m.hilo"""
 
 
 def no_leidos(lector, hilos=None):
     """{hilo: n} de lo que el lector no leyó (hilos=None → todos: bandeja del panel)."""
     with closing(con()) as c:
         if hilos is None:
-            return {r["hilo"]: r["n"] for r in c.execute(_no_leidos_sql(), (lector, lector))}
+            return {r["hilo"]: r["n"] for r in c.execute(_no_leidos_sql(), (lector, lector, lector, lector))}
         if not hilos:
             return {}
         q = ",".join("?" * len(hilos))
-        return {r["hilo"]: r["n"] for r in c.execute(_no_leidos_sql(f"AND m.hilo IN ({q})"), (lector, lector, *hilos))}
+        return {r["hilo"]: r["n"] for r in c.execute(_no_leidos_sql(f"AND m.hilo IN ({q})"), (lector, lector, lector, lector, *hilos))}
 
 
 def lista(lector, hilos=None, limite=200):
@@ -187,10 +225,20 @@ def lista(lector, hilos=None, limite=200):
         else:
             hs = []
         for h in hs:
-            u = c.execute("SELECT autor_nombre, lado, texto, creado FROM mensajes WHERE id=?", (h["ultimo_id"],)).fetchone()
+            tl = _tte_lector(lector, h["id"])
+            if tl is not None:                   # el último mensaje de SU parte de la charla
+                u = c.execute("""SELECT id, autor_nombre, lado, texto, creado FROM mensajes WHERE hilo=? AND tte_id=?
+                                 ORDER BY id DESC LIMIT 1""", (h["id"], tl)).fetchone()
+                if not u:
+                    h["ultimo"], h["no_leidos"], h["_vacio"] = None, 0, True
+                    continue
+                h["ultimo_id"], h["ultimo_en"] = u["id"], u["creado"]
+            else:
+                u = c.execute("SELECT autor_nombre, lado, texto, creado FROM mensajes WHERE id=?", (h["ultimo_id"],)).fetchone()
             h["ultimo"] = dict(u) if u else None
             h["no_leidos"] = nl.get(h["id"], 0)
-    return hs
+    hs = [h for h in hs if not h.pop("_vacio", False)]
+    return sorted(hs, key=lambda h: h["ultimo_id"] or 0, reverse=True)
 
 
 def por_carga(lector, cargas=None):
