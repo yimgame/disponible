@@ -651,13 +651,27 @@ def reconsultar_gcg(mov_id, transporte_id=None, por=""):
 # ------------------------------------------------------------------ estado del día
 def recientes(transporte_id, dias=120):
     """Para autocompletar el formulario del transporte: la última carga de cada equipo (por la patente de la
-    unidad 1) y los choferes que usó. Suele repetir el mismo semi / acoplado y chofer."""
+    unidad 1) y los choferes que usó. Suele repetir el mismo semi / acoplado y chofer.
+    Solo equipos que según el maestro siguen siendo del transporte: si alguna patente del equipo hoy es de otro
+    proveedor (vendida, o cargada antes de que existiera el control), no se sugiere."""
     desde = (date.fromisoformat(db.hoy()) - timedelta(days=dias)).isoformat()
-    equipos, choferes = {}, {}
+    equipos, choferes, vistos = {}, {}, {}
     with closing(db.con()) as c:
+        t = c.execute("SELECT nro_proveedor FROM transportes WHERE id=?", (transporte_id,)).fetchone()
+        prov = re.sub(r"\D", "", str((t and t[0]) or ""))
+        def ajena(p):
+            if not p or not prov:
+                return False
+            u = c.execute("SELECT nro_proveedor FROM unidades WHERE patente=?", (p,)).fetchone()
+            return bool(u and u[0] and u[0] != prov)
         for r in c.execute("""SELECT fecha, patente, patente2, patente3, configuracion, tipo, pallets, chofer_dni, chofer_nombre
                               FROM movimientos WHERE transporte_id=? AND accion='agrega' AND fecha>=?
-                              ORDER BY fecha DESC, id DESC""", (transporte_id, desde)):
+                              ORDER BY fecha DESC, id DESC""", (transporte_id, desde)).fetchall():
+            clave = (r["patente"], r["patente2"], r["patente3"])
+            if clave not in vistos:
+                vistos[clave] = any(ajena(x) for x in clave)
+            if vistos[clave]:
+                continue
             if r["patente"] not in equipos:
                 equipos[r["patente"]] = {k: r[k] for k in ("fecha", "patente2", "patente3", "configuracion", "tipo",
                                                            "pallets", "chofer_dni", "chofer_nombre")}
