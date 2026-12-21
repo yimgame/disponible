@@ -245,7 +245,6 @@ def alertas(patentes, dni=None, en_vivo=True, fresco=False, forzar_vivo=False, t
     if isinstance(patentes, str) or patentes is None:
         patentes = [patentes] if patentes else []
     varias = len(patentes) > 1
-    hoy = db.hoy()
     out = []
     for patente in patentes:
         cual = f" ({norm_patente(patente)})" if varias else ""
@@ -255,10 +254,8 @@ def alertas(patentes, dni=None, en_vivo=True, fresco=False, forzar_vivo=False, t
         iu = info_unidad(patente)
         u = iu["unidad"]
         if u and u["bloqueado"]:
-            extra = f" — documento vencido: {u['doc_vencido']}" if u.get("doc_vencido") else ""
-            out.append({"nivel": "bloqueo", "texto": f"Unidad bloqueada en el maestro de unidades{cual}{extra}"})
-        if u and u.get("fecha_expiracion") and u["fecha_expiracion"] < hoy:
-            out.append({"nivel": "aviso", "texto": f"Unidad con fecha de expiración vencida ({u['fecha_expiracion']}){cual}"})
+            out.append({"nivel": "bloqueo", "texto": f"Unidad bloqueada en el maestro de unidades{cual}"})
+        # Los documentos y la fecha de expiración del ABM NO se usan para controlar: los documentos van en vivo por GCG.
         for b in iu["bloqueos"]:
             out.append({"nivel": "bloqueo", "texto": f"Unidad bloqueada: {b['motivo'] or 'sin motivo'} ({b['origen']}){cual}"})
         out += _alertas_semaforo("unidad", patente, iu["gcg"], en_vivo, fresco, forzar_vivo, cual)

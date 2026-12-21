@@ -45,19 +45,14 @@ if (bv) bv.onclick = async () => {
     <tr><th>Tipo</th><td class="{{ x.tipo }}">{{ 'Refrigerado' if x.tipo == 'refri' else 'Seco' }} <span class="suave">{{ x.tipo_equipo or '' }}</span></td></tr>
     <tr><th>Capacidad</th><td>{{ x.pallets or '—' }} pallets{% if x.kg_cap %} · {{ x.kg_cap|int }} kg{% endif %}{% if x.ejes %} · {{ x.ejes }} ejes{% endif %}</td></tr>
     <tr><th>Bloqueado</th><td>{% if x.bloqueado %}<span class="chip bad">Sí</span>{% else %}<span class="chip ok">No</span>{% endif %}</td></tr>
-    <tr><th>Documentos (OTM)</th><td>{% if res.docs_otm %}{% set venc = res.docs_otm|selectattr('vencido')|list %}
-      {% if venc %}<span class="chip bad">{{ venc|length }} vencido{{ 's' if venc|length > 1 }}</span>{% else %}<span class="chip ok">Ninguno vencido</span>{% endif %}
-      <details style="margin-top:.4rem"{% if venc %} open{% endif %}><summary class="suave">Ver los {{ res.docs_otm|length }} documentos</summary>
+    <tr><th>Documentos del ABM</th><td>{% if res.docs_otm %}
+      <details><summary class="suave">Solo referencia — no se usan para controlar (los documentos van en vivo por GCG). Ver los {{ res.docs_otm|length }}</summary>
       <div class="tabla"><table class="docs-otm">
-        <thead><tr><th>Cód.</th><th>Documento</th><th>Vence</th><th></th></tr></thead>
-        <tbody>{% for d in res.docs_otm %}<tr{% if d.vencido %} class="vencido"{% endif %}>
-          <td class="suave">{{ d.cod }}</td><td>{{ d.nombre }}{% if d.critico %} <span class="chip">crítico</span>{% endif %}{% if d.nota %} <span class="suave">· {{ d.nota }}</span>{% endif %}</td>
-          <td>{{ dmy(d.vence) if d.vence else 'sin vencimiento' }}</td>
-          <td>{% if d.vencido %}<span class="chip bad">Vencido</span>{% endif %}</td></tr>{% endfor %}</tbody>
+        <thead><tr><th>Cód.</th><th>Documento</th><th>Vence según el ABM</th></tr></thead>
+        <tbody>{% for d in res.docs_otm %}<tr>
+          <td class="suave">{{ d.cod }}</td><td>{{ d.nombre }}</td><td>{{ dmy(d.vence) if d.vence else 'sin vencimiento' }}</td></tr>{% endfor %}</tbody>
       </table></div></details>
-      {% if x.doc_vencido|length >= 200 %}<p class="suave" style="margin:.3rem 0 0">Puede faltar alguno: el maestro se importó cortado; volvé a importarlo para verlos todos.</p>{% endif %}
-      {% else %}{{ x.doc_vencido or '—' }}{% endif %}</td></tr>
-    <tr><th>Fecha de expiración</th><td>{{ dmy(x.fecha_expiracion) if x.fecha_expiracion else '—' }}</td></tr>
+      {% else %}<span class="suave">—</span>{% endif %}</td></tr>
     <tr><th>Satelital / dedicado</th><td>{{ 'Sí' if x.satelital else 'No' }} / {{ 'Sí' if x.dedicado else 'No' }}</td></tr>
     <tr><th>Actualizado</th><td class="suave">{{ x.actualizado[:16].replace('T', ' ') }}</td></tr>
   </table></div>
