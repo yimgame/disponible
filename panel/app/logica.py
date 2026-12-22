@@ -173,6 +173,15 @@ def proveedor(nro):
     return dict(r) if r else None
 
 
+def proveedor_por_cuit(cuit):
+    cuit = re.sub(r"\D", "", str(cuit or ""))
+    if not cuit:
+        return None
+    with closing(db.con()) as c:
+        r = c.execute("SELECT * FROM proveedores WHERE cuit=? ORDER BY nro LIMIT 1", (cuit,)).fetchone()
+    return dict(r) if r else None
+
+
 def cuits_transporte(t):
     """Los CUIT del transporte (cargados separados por coma; el primero es el principal) + el del maestro de proveedores."""
     cs = [re.sub(r"\D", "", x) for x in re.split(r"[,;/\s]+", str((t or {}).get("cuit") or "")) if len(re.sub(r"\D", "", x)) == 11]

@@ -727,6 +727,14 @@ def consulta(req: Request, q: str = "", msg: str = ""):
             res["semaforo"] = {**vivo["semaforo"], "criticos": vivo["criticos"]}
         else:
             res["vivo_error"] = vivo.get("error") or "GCG no contestó"
+        # Proveedor y su JRT (maestro de proveedores): la unidad por su nº de proveedor; si no, por el CUIT del contratista en GCG
+        prov = res.get("proveedor") or logica.proveedor_por_cuit(((res.get("vivo") or {}).get("contratista") or {}).get("cuit"))
+        if prov:
+            res["proveedor"] = prov
+            jrt = (prov.get("jrt") or "").strip()
+            if jrt:
+                uj = auth.jrt_por_nombre(jrt) or {}
+                res["jrt"] = {"nombre": jrt, "usuario": uj.get("usuario"), "usuario_nombre": uj.get("nombre"), "mail": uj.get("mail")}
     return plantillas.TemplateResponse(req, "consulta.html", {"u": u, "q": q, "res": res, "msg": msg, "hoy": db.hoy(),
                                                               "bloqueos": logica.bloqueos(), "gcg_vivo": gcg_api.activo()})
 

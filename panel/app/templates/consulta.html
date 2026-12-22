@@ -35,6 +35,15 @@
   {% else %}<p class="vacio">No está en el maestro de unidades (importalo en <a href="{{ P }}/importar">Importar</a>).</p>{% endif %}
   {% endif %}
 
+  <h3>Proveedor y JRT</h3>
+  {% if res.proveedor %}{% set pv = res.proveedor %}
+  <div class="tabla"><table>
+    <tr><th>Proveedor</th><td>{{ pv.razon_social or '—' }} <span class="suave">· nº {{ pv.nro }}{% if pv.cuit %} · CUIT {{ pv.cuit }}{% endif %}{% if pv.estado %} · {{ pv.estado }}{% endif %}</span></td></tr>
+    <tr><th>JRT</th><td>{% if res.jrt %}<b>{{ res.jrt.nombre }}</b>{% if res.jrt.usuario %} <span class="suave">· usuario {{ res.jrt.usuario }}{% if res.jrt.mail %} · {{ res.jrt.mail }}{% endif %}</span>{% else %} <span class="suave">· sin usuario en el panel</span>{% endif %}
+      {% else %}<span class="suave">— sin JRT en el maestro de proveedores</span>{% endif %}</td></tr>
+  </table></div>
+  {% else %}<p class="vacio">No se encontró el proveedor en el maestro de proveedores{{ ' (ni por el CUIT del contratista de GCG)' if res.tipo == 'chofer' else '' }}.</p>{% endif %}
+
   <h3>Documentos (GCG en vivo)</h3>
   {% if res.vivo %}{% set v = res.vivo %}
   <p>{{ sem(v.semaforo.color) }} {{ v.semaforo.texto }}{% if v.nombre %} <span class="suave">· {{ v.nombre }}{% if v.pais %} · {{ v.pais }}{% endif %}</span>{% endif %}

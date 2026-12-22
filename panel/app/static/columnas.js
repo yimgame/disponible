@@ -9,6 +9,7 @@
   const css = document.createElement("style");
   css.textContent = `th.col-th { position: relative; }
     th .col-asa { position: absolute; top: 0; right: -4px; width: 9px; height: 100%; cursor: col-resize; z-index: 3; touch-action: none; }
+    th:last-child .col-asa { right: 0; width: 6px; }
     th .col-asa::after { content: ""; position: absolute; top: 20%; bottom: 20%; left: 4px; width: 1px; background: transparent; }
     th:hover .col-asa::after, th .col-asa.activa::after { background: var(--muted, #888); }
     table.col-fija { table-layout: fixed; }
