@@ -52,7 +52,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
 </header>
 <main>{% block contenido %}{% endblock %}</main>
 <script src="{{ P }}/static/chat.js?v=6"></script>
-{% if u %}<script>document.documentElement.dataset.prefijo = "{{ P }}";</script><script src="{{ P }}/static/columnas.js?v=1"></script>{% endif %}
+{% if u %}<script>document.documentElement.dataset.prefijo = "{{ P }}";</script><script src="{{ P }}/static/columnas.js?v=2"></script>{% endif %}
 <script>
 // tema: claro / oscuro / auto (el del sistema)
 (() => { const marcar = () => { const t = document.documentElement.dataset.theme || "";

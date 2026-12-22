@@ -32,11 +32,16 @@
   }
   const aplica = (t) => t.tHead && !t.tHead.querySelector("[colspan]:not([colspan='1']), [rowspan]:not([rowspan='1'])") && !t.closest(".chat, [data-sin-anchos]");
 
-  // fija TODAS las columnas a su ancho actual (o el guardado) → table-layout: fixed
+  // Solo se guardan las columnas que el usuario tocó; el resto queda con su ancho natural (se mide en automático
+  // cada vez que la tabla se redibuja) y todo se fija junto con table-layout: fixed para poder achicar también.
+  function soltar(t) {
+    ths(t).forEach((th) => { th.style.width = ""; });
+    t.style.width = ""; t.style.minWidth = ""; t.classList.remove("col-fija");
+  }
   function fijar(t, guardado) {
-    const cs = ths(t); if (!cs.length) return false;
-    const medidas = cs.map((th) => th.getBoundingClientRect().width);
-    if (!guardado && medidas.every((w) => !w)) return false;        // tabla oculta (otra solapa): más tarde
+    const cs = ths(t); if (!cs.length) return;
+    soltar(t);
+    const medidas = cs.map((th) => th.getBoundingClientRect().width);   // natural, en automático
     const usados = new Set();
     let total = 0;
     cs.forEach((th, i) => {
@@ -44,24 +49,19 @@
       const w = Math.round((guardado && guardado[k]) || medidas[i] || 110);
       th.style.width = w + "px"; total += w;
     });
-    t.style.width = total + "px"; t.style.minWidth = total + "px";
+    t.style.width = t.style.minWidth = total + "px";
     t.classList.add("col-fija");
-    return true;
+    t.dataset.colFirma = firma(t);
   }
-  function soltar(t) {
-    ths(t).forEach((th) => { th.style.width = ""; });
-    t.style.width = ""; t.style.minWidth = ""; t.classList.remove("col-fija");
+  const firma = (t) => { const tb = t.tBodies[0]; return (tb ? tb.rows.length + ":" + (tb.textContent || "").length : "0") + ":" + ths(t).length; };
+  function guardar(t, k, w) {
+    const clave = t.dataset.colClave, g = { ...(ANCHOS[clave] || {}) };
+    if (w) g[k] = Math.round(w); else delete g[k];
+    if (Object.keys(g).length) ANCHOS[clave] = g; else delete ANCHOS[clave];
+    fetch(API, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
+                 body: JSON.stringify({ tabla: clave, anchos: g }) }).catch(() => {});
   }
-  async function guardar(t) {
-    const usados = new Set(), cols = {};
-    ths(t).forEach((th, i) => { const k = claveCol(th, i, usados); if (th.dataset.colAuto !== "1") cols[k] = Math.round(parseFloat(th.style.width) || th.getBoundingClientRect().width); });
-    const clave = t.dataset.colClave;
-    if (Object.keys(cols).length) ANCHOS[clave] = cols; else delete ANCHOS[clave];
-    try {
-      await fetch(API, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-                         body: JSON.stringify({ tabla: clave, anchos: cols }) });
-    } catch (e) {}
-  }
+  const claveDe = (t, th) => { const usados = new Set(); let k = ""; ths(t).forEach((x, i) => { const c = claveCol(x, i, usados); if (x === th) k = c; }); return k; };
 
   function enganchar(t, i) {
     if (!aplica(t)) return;
@@ -76,40 +76,34 @@
       a.addEventListener("click", (e) => e.stopPropagation());          // que no ordene la columna
       a.addEventListener("dblclick", (e) => {
         e.preventDefault(); e.stopPropagation();
-        th.dataset.colAuto = "1";
-        const resto = ths(t).filter((x) => x.dataset.colAuto !== "1");
-        if (!resto.length) { soltar(t); ths(t).forEach((x) => delete x.dataset.colAuto); guardar(t); return; }
-        // esa columna vuelve a su ancho natural: se mide sin fijar y se refija el resto
-        const otros = {}; const usados = new Set();
-        ths(t).forEach((x, j) => { const k = claveCol(x, j, usados); if (x !== th) otros[k] = parseFloat(x.style.width) || x.getBoundingClientRect().width; });
-        soltar(t); fijar(t, otros); delete th.dataset.colAuto;
-        const usados2 = new Set(), cols = {};
-        ths(t).forEach((x, j) => { const k = claveCol(x, j, usados2); if (x !== th) cols[k] = Math.round(parseFloat(x.style.width)); });
-        t.dataset.colClave && (ANCHOS[t.dataset.colClave] = cols);
-        fetch(API, { method: "POST", credentials: "same-origin", headers: { "Content-Type": "application/json" },
-                     body: JSON.stringify({ tabla: t.dataset.colClave, anchos: cols }) }).catch(() => {});
+        guardar(t, claveDe(t, th), 0);
+        const g = ANCHOS[t.dataset.colClave];
+        if (g) fijar(t, g); else soltar(t);
       });
       th.appendChild(a);
     });
-    // lo guardado: si la tabla todavía no está fija (o la redibujaron), se aplica
+    // lo guardado: se aplica si la tabla no está fija, si la redibujaron o si cambió el contenido (se re-mide el resto)
     const g = ANCHOS[t.dataset.colClave];
-    if (g && (!t.classList.contains("col-fija") || cs.some((th) => !th.style.width))) fijar(t, g);
+    if (!g) { if (t.classList.contains("col-fija")) soltar(t); return; }
+    if (t.offsetParent === null) return;                                   // oculta (otra solapa): cuando se vea
+    if (!t.classList.contains("col-fija") || cs.some((th) => !th.style.width) || t.dataset.colFirma !== firma(t)) fijar(t, g);
   }
 
   function arrastrar(e, t, th, a) {
     e.preventDefault(); e.stopPropagation();
-    if (!t.classList.contains("col-fija") || ths(t).some((x) => !x.style.width)) { soltar(t); fijar(t, ANCHOS[t.dataset.colClave]); }
+    if (!t.classList.contains("col-fija") || ths(t).some((x) => !x.style.width)) fijar(t, ANCHOS[t.dataset.colClave]);
     const x0 = e.clientX, w0 = parseFloat(th.style.width), t0 = parseFloat(t.style.width);
     a.classList.add("activa"); document.body.classList.add("col-arrastrando");
     try { a.setPointerCapture(e.pointerId); } catch (er) {}
+    let w = w0;
     const mover = (ev) => {
-      const w = Math.max(30, Math.min(1500, w0 + ev.clientX - x0));
+      w = Math.max(30, Math.min(1500, w0 + ev.clientX - x0));
       th.style.width = w + "px"; t.style.width = t.style.minWidth = (t0 + w - w0) + "px";
     };
     const fin = () => {
       a.removeEventListener("pointermove", mover); a.removeEventListener("pointerup", fin); a.removeEventListener("pointercancel", fin);
       a.classList.remove("activa"); document.body.classList.remove("col-arrastrando");
-      guardar(t);
+      if (Math.abs(w - w0) >= 2) guardar(t, claveDe(t, th), w);
     };
     a.addEventListener("pointermove", mover); a.addEventListener("pointerup", fin); a.addEventListener("pointercancel", fin);
   }
