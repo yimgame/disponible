@@ -8,6 +8,12 @@
   <p class="aviso">Contraseña temporal de <b>{{ nuevo[0] }}</b>: <code class="clave">{{ nuevo[1] }}</code><br>
     Pasásela por un medio seguro: se muestra una sola vez y la tiene que cambiar al entrar.</p>
   {% endif %}
+  <form method="post" class="filtros" style="margin:.4rem 0 .8rem">
+    <span>🔐 Verificación en dos pasos:
+      {% if dosfa_obligatoria %}<span class="chip ok">obligatoria para todos</span>{% else %}<span class="chip na">opcional</span> (cada uno la activa en Mi cuenta){% endif %}</span>
+    {% if dosfa_obligatoria %}<button name="accion" value="2fa_opcional" class="chico">Volver a opcional</button>
+    {% else %}<button name="accion" value="2fa_obligatoria" class="chico" onclick="return confirm('¿Hacerla obligatoria? El que no la tenga va a tener que configurarla la próxima vez que entre (necesita una app de autenticación en el celular).')">Hacerla obligatoria</button>{% endif %}
+  </form>
   <div class="tabla-scroll">
   <table>
     <thead><tr><th>Usuario</th><th>Nombre</th><th>Mail</th><th>Rol</th><th>JRT <span class="suave">(de cada analista)</span></th><th>Lo cubre <span class="suave">(vacaciones)</span></th><th></th><th>Estado</th><th>Último ingreso (UTC)</th><th></th></tr></thead>
@@ -26,10 +32,11 @@
         <td class="suave">{% if x.suplente %}{{ x.suplente }}{% if x.suplente_desde or x.suplente_hasta %} · {{ (x.suplente_desde or '')[8:10] }}/{{ (x.suplente_desde or '')[5:7] }}{% if x.suplente_hasta %} → {{ x.suplente_hasta[8:10] }}/{{ x.suplente_hasta[5:7] }}{% endif %}{% endif %}{% endif %}</td>
         <td><form method="post" id="f-{{ loop.index }}"><input type="hidden" name="accion" value="datos"><input type="hidden" name="usuario" value="{{ x.usuario }}">
             <button class="chico">Guardar</button></form></td>
-        <td>{{ 'Activo' if x.activo else 'Desactivado' }}</td><td>{{ x.ultimo_ingreso or '—' }}</td>
+        <td>{{ 'Activo' if x.activo else 'Desactivado' }}{% if x.totp_activo %} <span title="Verificación en dos pasos activada">🔐</span>{% endif %}</td><td>{{ x.ultimo_ingreso or '—' }}</td>
         <td class="acciones">{% if not yo %}
           <form method="post"><input type="hidden" name="usuario" value="{{ x.usuario }}">
             <button name="accion" value="blanquear" class="chico">Nueva contraseña</button>
+            {% if x.totp_activo %}<button name="accion" value="quitar_2fa" class="chico" onclick="return confirm('¿Quitarle la verificación en dos pasos a {{ x.usuario }}? (perdió el celular) Va a entrar solo con contraseña y la configura de nuevo.')">Quitar 🔐</button>{% endif %}
             {% if x.activo %}<button name="accion" value="desactivar" class="chico">Desactivar</button>
             {% else %}<button name="accion" value="activar" class="chico">Activar</button>{% endif %}
             <button name="accion" value="borrar" class="chico mal" onclick="return confirm('¿Borrar el usuario {{ x.usuario }}? No se puede deshacer (lo que hizo sigue en el Registro). Si solo no tiene que entrar más, usá Desactivar.')">🗑 Borrar</button>

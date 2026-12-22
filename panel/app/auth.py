@@ -87,7 +87,23 @@ def desbloquear_todo():
 
 
 def ingresar(usuario, clave, ip):
-    """Devuelve el token de sesión o None. Tiempo parejo exista o no el usuario."""
+    """Devuelve el token de sesión o None (sin 2FA; el login del panel usa verificar_clave + crear_sesion)."""
+    u = verificar_clave(usuario, clave, ip)
+    return crear_sesion(u, ip) if u else None
+
+
+def crear_sesion(usuario, ip):
+    token = secrets.token_urlsafe(32)
+    with closing(con()) as c, c:
+        c.execute("DELETE FROM sesiones WHERE vence < ?", (time.time(),))
+        c.execute("INSERT INTO sesiones VALUES (?,?,?)", (token, usuario, time.time() + SESION_HORAS * 3600))
+        c.execute("UPDATE usuarios SET ultimo_ingreso=datetime('now') WHERE usuario=?", (usuario,))
+        c.execute("DELETE FROM login_fallos WHERE ip=?", (ip,))
+    return token
+
+
+def verificar_clave(usuario, clave, ip):
+    """Usuario (normalizado) si la contraseña es correcta; si no, None y suma un fallo a la IP. Tiempo parejo exista o no."""
     usuario = (usuario or "").strip().lower()
     with closing(con()) as c, c:
         u = c.execute("SELECT * FROM usuarios WHERE usuario=? AND activo=1", (usuario,)).fetchone()
@@ -101,12 +117,7 @@ def ingresar(usuario, clave, ip):
             return None
         if ph.check_needs_rehash(u["clave_hash"]):
             c.execute("UPDATE usuarios SET clave_hash=? WHERE usuario=?", (ph.hash(clave), usuario))
-        token = secrets.token_urlsafe(32)
-        c.execute("DELETE FROM sesiones WHERE vence < ?", (time.time(),))
-        c.execute("INSERT INTO sesiones VALUES (?,?,?)", (token, usuario, time.time() + SESION_HORAS * 3600))
-        c.execute("UPDATE usuarios SET ultimo_ingreso=datetime('now') WHERE usuario=?", (usuario,))
-        c.execute("DELETE FROM login_fallos WHERE ip=?", (ip,))
-        return token
+        return usuario
 
 
 def usuario_de(token):
@@ -137,7 +148,7 @@ def cambiar_clave(usuario, actual, nueva):
 
 def listar():
     with closing(con()) as c:
-        return c.execute("""SELECT usuario, nombre, admin, rol, activo, ultimo_ingreso, mail, jrt, suplente, suplente_desde, suplente_hasta FROM usuarios
+        return c.execute("""SELECT usuario, nombre, admin, rol, activo, ultimo_ingreso, mail, jrt, suplente, suplente_desde, suplente_hasta, totp_activo FROM usuarios
                             ORDER BY usuario""").fetchall()
 
 

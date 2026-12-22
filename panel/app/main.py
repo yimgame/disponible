@@ -21,7 +21,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, choferes, crono, custodias, db, difusiones, flota, gcg_api, incidencias, mensajes, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, custodias, db, difusiones, flota, seguridad, gcg_api, incidencias, mensajes, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -49,6 +49,7 @@ def _inicio():
     mensajes.iniciar()
     secretos.iniciar()
     auth.iniciar()
+    seguridad.iniciar()
     respaldo.iniciar()
 
 
@@ -70,10 +71,17 @@ def _mismo_origen(req):
         raise HTTPException(403, "Origen no permitido")
 
 
+COOKIE_2FA = "disp_2fa"
+
+
 def _requiere(req, permiso=None):
     u = _usuario(req)
     if not u:
         raise HTTPException(303, headers={"Location": PREFIJO + "/login"})
+    # 2FA obligatoria (la pone un admin): hasta que la configure, solo Mi cuenta
+    if (not u.get("totp_activo") and seguridad.obligatoria()
+            and not req.url.path.startswith((PREFIJO + "/cuenta", PREFIJO + "/salir", PREFIJO + "/static"))):
+        raise HTTPException(303, headers={"Location": PREFIJO + "/cuenta?msg=" + quote("Para seguir, activá la verificación en dos pasos.") + "#dosfa"})
     if permiso and permiso not in u["puede"]:
         raise HTTPException(403, "Tu usuario no tiene permiso para esto")
     return u
@@ -109,9 +117,17 @@ async def _cabeceras(req, siguiente):
 
 
 # ------------------------------------------------------------------ login / cuenta
+def _con_sesion(req, token, destino="/"):
+    r = RedirectResponse(PREFIJO + destino, 303)
+    r.set_cookie(COOKIE, token, max_age=auth.SESION_HORAS * 3600, httponly=True, samesite="strict", secure=_https(req),
+                 path=PREFIJO)
+    r.delete_cookie(COOKIE_2FA, path=PREFIJO)
+    return r
+
+
 @app.get(PREFIJO + "/login", response_class=HTMLResponse)
-def login_form(req: Request):
-    return plantillas.TemplateResponse(req, "login.html", {"error": None})
+def login_form(req: Request, msg: str = ""):
+    return plantillas.TemplateResponse(req, "login.html", {"error": None, "msg": msg})
 
 
 @app.post(PREFIJO + "/login")
@@ -121,13 +137,72 @@ def login(req: Request, usuario: str = Form(""), clave: str = Form("")):
     if auth.bloqueado(ip):
         return plantillas.TemplateResponse(req, "login.html", {"error": "Demasiados intentos fallidos. Esperá 15 minutos."},
                                            status_code=429)
-    token = auth.ingresar(usuario, clave, ip)
-    if not token:
+    u = auth.verificar_clave(usuario, clave, ip)
+    if not u:
         return plantillas.TemplateResponse(req, "login.html", {"error": "Usuario o contraseña incorrectos."}, status_code=401)
-    r = RedirectResponse(PREFIJO + "/", 303)
-    r.set_cookie(COOKIE, token, max_age=auth.SESION_HORAS * 3600, httponly=True, samesite="strict", secure=_https(req),
-                 path=PREFIJO)
-    return r
+    if seguridad.tiene_2fa(u):                    # paso 2: código de la app (la sesión recién se crea con el código)
+        r = RedirectResponse(PREFIJO + "/login/2fa", 303)
+        r.set_cookie(COOKIE_2FA, seguridad.crear_pre(u), max_age=seguridad.PRE_MIN * 60, httponly=True, samesite="strict",
+                     secure=_https(req), path=PREFIJO)
+        return r
+    return _con_sesion(req, auth.crear_sesion(u, ip))
+
+
+@app.get(PREFIJO + "/login/2fa", response_class=HTMLResponse)
+def login_2fa_form(req: Request):
+    if not seguridad.usuario_pre(req.cookies.get(COOKIE_2FA)):
+        return RedirectResponse(PREFIJO + "/login?msg=" + quote("Se venció el paso 2. Ingresá de nuevo."), 303)
+    return plantillas.TemplateResponse(req, "login_2fa.html", {"error": None})
+
+
+@app.post(PREFIJO + "/login/2fa")
+def login_2fa(req: Request, codigo: str = Form("")):
+    _mismo_origen(req)
+    ip = _ip(req)
+    if auth.bloqueado(ip):
+        return plantillas.TemplateResponse(req, "login_2fa.html", {"error": "Demasiados intentos fallidos. Esperá 15 minutos."}, status_code=429)
+    pre = req.cookies.get(COOKIE_2FA)
+    usuario = seguridad.usuario_pre(pre)
+    token, tipo, error = seguridad.completar_pre(pre, codigo, ip)
+    if error:
+        if not seguridad.usuario_pre(pre):
+            return RedirectResponse(PREFIJO + "/login?msg=" + quote(error), 303)
+        return plantillas.TemplateResponse(req, "login_2fa.html", {"error": error}, status_code=401)
+    if tipo == "emergencia":
+        quedan = seguridad.codigos_restantes(usuario)
+        return _con_sesion(req, token, "/cuenta?msg=" + quote(f"Entraste con un código de emergencia: te quedan {quedan}. "
+                                                              "Si perdiste el celular, configurá la verificación de nuevo.") + "#dosfa")
+    return _con_sesion(req, token)
+
+
+# Recuperar la contraseña por mail (sin sesión)
+@app.get(PREFIJO + "/recuperar", response_class=HTMLResponse)
+def recuperar_form(req: Request):
+    return plantillas.TemplateResponse(req, "recuperar.html", {"enviado": False})
+
+
+@app.post(PREFIJO + "/recuperar", response_class=HTMLResponse)
+def recuperar(req: Request, usuario: str = Form("")):
+    _mismo_origen(req)
+    seguridad.pedir_recupero(usuario, _ip(req))
+    return plantillas.TemplateResponse(req, "recuperar.html", {"enviado": True})
+
+
+@app.get(PREFIJO + "/recuperar/{token}", response_class=HTMLResponse)
+def recuperar_link(req: Request, token: str):
+    u = seguridad.usuario_de_recupero(token)
+    return plantillas.TemplateResponse(req, "recuperar_nueva.html", {"valido": bool(u), "usuario_rec": u, "error": None},
+                                       status_code=200 if u else 410)
+
+
+@app.post(PREFIJO + "/recuperar/{token}", response_class=HTMLResponse)
+def recuperar_guardar(req: Request, token: str, nueva: str = Form(""), repetir: str = Form("")):
+    _mismo_origen(req)
+    usuario, error = seguridad.usar_recupero(token, nueva, repetir, _ip(req))
+    if error:
+        return plantillas.TemplateResponse(req, "recuperar_nueva.html", {"valido": bool(seguridad.usuario_de_recupero(token)),
+                                           "usuario_rec": seguridad.usuario_de_recupero(token), "error": error}, status_code=400)
+    return RedirectResponse(PREFIJO + "/login?msg=" + quote("Listo: ya podés entrar con tu contraseña nueva."), 303)
 
 
 @app.post(PREFIJO + "/salir")
@@ -139,8 +214,11 @@ def salir(req: Request):
     return r
 
 
-def _cuenta(req, u, msg=None, error=None, status=200):
+def _cuenta(req, u, msg=None, error=None, status=200, extra=None):
+    pend = None if u.get("totp_activo") else seguridad.pendiente(u["usuario"])
     return plantillas.TemplateResponse(req, "cuenta.html", {
+        **(extra or {}), "dosfa": {"activo": bool(u.get("totp_activo")), "pendiente": pend, "obligatoria": seguridad.obligatoria(),
+                                   "quedan": seguridad.codigos_restantes(u["usuario"]) if u.get("totp_activo") else 0},
         "u": u, "msg": msg, "error": error, "yo": auth.datos(u["usuario"]), "candidatos": auth.candidatos_suplente(u["usuario"]),
         "cubre_hoy": auth.suplente_activo(u["usuario"]), "hoy": db.hoy(),
         "cubro_a": [x for x in auth.listar() if x["suplente"] == u["usuario"] and x["activo"]]}, status_code=status)
@@ -149,6 +227,35 @@ def _cuenta(req, u, msg=None, error=None, status=200):
 @app.get(PREFIJO + "/cuenta", response_class=HTMLResponse)
 def cuenta(req: Request, msg: str = ""):
     return _cuenta(req, _requiere(req), msg or None)
+
+
+@app.post(PREFIJO + "/cuenta/2fa", response_class=HTMLResponse)
+def cuenta_2fa(req: Request, accion: str = Form(""), codigo: str = Form(""), clave: str = Form("")):
+    """Verificación en dos pasos del propio usuario: empezar (QR), confirmar (activa + códigos de emergencia), códigos nuevos, desactivar."""
+    _mismo_origen(req)
+    u = _requiere(req)
+    extra = {}
+    if accion == "empezar":
+        seguridad.empezar_2fa(u["usuario"])
+        return RedirectResponse(PREFIJO + "/cuenta#dosfa", 303)
+    if accion == "confirmar":
+        cods, error = seguridad.confirmar_2fa(u["usuario"], codigo)
+        if error:
+            return _cuenta(req, u, error=error, status=400)
+        extra = {"codigos": cods, "msg2": "✔ Verificación en dos pasos activada."}
+    elif accion == "codigos":
+        cods, error = seguridad.regenerar_codigos(u["usuario"], codigo)
+        if error:
+            return _cuenta(req, u, error=error, status=400)
+        extra = {"codigos": cods, "msg2": "✔ Códigos de emergencia nuevos (los anteriores ya no sirven)."}
+    elif accion == "desactivar":
+        error = seguridad.desactivar_2fa(u["usuario"], clave, codigo)
+        if error:
+            return _cuenta(req, u, error=error, status=400)
+        return RedirectResponse(PREFIJO + "/cuenta?msg=" + quote("Verificación en dos pasos desactivada."), 303)
+    else:
+        raise HTTPException(400)
+    return _cuenta(req, _requiere(req), extra=extra)
 
 
 @app.post(PREFIJO + "/cuenta/vista", response_class=HTMLResponse)
@@ -185,7 +292,8 @@ def cuenta_post(req: Request, actual: str = Form(""), nueva: str = Form(""), rep
 
 def _usuarios_pagina(req, u, nuevo=None, error=None):
     return plantillas.TemplateResponse(req, "usuarios.html", {"u": u, "usuarios": auth.listar(), "nuevo": nuevo,
-                                                              "error": error, "roles": auth.ROLES, "jrts": auth.jrts()},
+                                                              "error": error, "roles": auth.ROLES, "jrts": auth.jrts(),
+                                                              "dosfa_obligatoria": seguridad.obligatoria()},
                                        status_code=400 if error else 200)
 
 
@@ -201,7 +309,11 @@ def usuarios_post(req: Request, accion: str = Form(...), usuario: str = Form("")
     u = _requiere(req, "usuarios")
     nuevo, error = None, None
     try:
-        if accion == "crear":
+        if accion in ("2fa_obligatoria", "2fa_opcional"):
+            if not u.get("totp_activo") and accion == "2fa_obligatoria":
+                raise ValueError("Antes de hacerla obligatoria, activá la verificación en dos pasos en tu usuario (Mi cuenta).")
+            seguridad.poner_obligatoria(accion == "2fa_obligatoria", u["usuario"])
+        elif accion == "crear":
             nuevo = (usuario.strip().lower(), auth.crear(usuario, nombre, rol))
             auth.guardar_datos(nuevo[0], mail, jrt)
         elif accion == "datos":                       # mail (también el propio) y, para analistas, rol y JRT
@@ -219,6 +331,8 @@ def usuarios_post(req: Request, accion: str = Form(...), usuario: str = Form("")
             auth.cambiar_rol(usuario, rol)
         elif accion == "blanquear":
             nuevo = (usuario, auth.blanquear(usuario))
+        elif accion == "quitar_2fa":                  # perdió el celular: vuelve a entrar solo con contraseña y lo configura de nuevo
+            seguridad.quitar_por_admin(usuario, u["usuario"])
         elif accion in ("activar", "desactivar"):
             auth.activar(usuario, accion == "activar")
         elif accion == "borrar":

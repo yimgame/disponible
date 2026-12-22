@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block titulo %}Recuperar contraseña · Disponible{% endblock %}
+{% block contenido %}
+<div class="tarjeta angosta">
+  <h1>Recuperar contraseña</h1>
+  {% if enviado %}
+  <p class="aviso">Si el usuario existe y tiene un mail cargado, en unos minutos le llega un link para elegir una contraseña nueva.
+    El link sirve una sola vez y vence en 30 minutos. Revisá también la carpeta de spam.</p>
+  <p class="suave">¿No te llega? Puede que tu usuario no tenga mail cargado: pedile a un administrador que te dé una contraseña nueva.</p>
+  {% else %}
+  <p class="suave">Escribí tu usuario o tu mail. Te mandamos un link para elegir una contraseña nueva.</p>
+  <form method="post" action="{{ P }}/recuperar">
+    <label>Usuario o mail<input name="usuario" autocomplete="username" autocapitalize="none" required autofocus maxlength="120"></label>
+    <button class="primario">Mandarme el link</button>
+  </form>
+  {% endif %}
+  <p style="margin-top:1rem"><a href="{{ P }}/login">← Volver a ingresar</a></p>
+</div>
+{% endblock %}

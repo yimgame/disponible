@@ -59,7 +59,7 @@ def enlace(ruta):
     return base + ruta if base else ""
 
 
-def enviar(para, asunto, cuerpo_html, cuerpo_texto=None, cc=None, adjuntos=None):
+def enviar(para, asunto, cuerpo_html, cuerpo_texto=None, cc=None, adjuntos=None, copia_admin=True):
     """adjuntos = [(nombre, bytes, "tipo/subtipo")]."""
     """Manda el mail en el momento. Devuelve None si salió, o el texto del error."""
     c = config()
@@ -72,7 +72,7 @@ def enviar(para, asunto, cuerpo_html, cuerpo_texto=None, cc=None, adjuntos=None)
     m["Subject"] = asunto
     m["From"] = formataddr((c["mail_de_nombre"] or "Disponible de unidades", c["mail_de"]))
     m["To"] = ", ".join(para)
-    cc = (destinatarios(cc) if isinstance(cc, str) else list(cc or [])) + admins()   # el admin va en copia en todo
+    cc = (destinatarios(cc) if isinstance(cc, str) else list(cc or [])) + (admins() if copia_admin else [])   # el admin va en copia (salvo recuperar contraseña)
     vistos = {x.lower() for x in para}
     cc = [x for x in cc if x and not (x.lower() in vistos or vistos.add(x.lower()))]
     if cc:

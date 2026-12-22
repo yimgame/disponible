@@ -39,6 +39,49 @@
   </section>
   {% endif %}
 
+  {% if not u.cambiar_clave %}
+  <section class="card" id="dosfa" style="margin-bottom:1rem">
+    <h2>🔐 Verificación en dos pasos</h2>
+    {% if msg2 %}<p class="aviso">{{ msg2 }}</p>{% endif %}
+    {% if codigos %}
+    <p class="alerta"><b>Guardá estos códigos de emergencia</b> (imprimilos o anotalos en un lugar seguro). Cada uno sirve <b>una sola vez</b> para entrar si no tenés el celular. No se vuelven a mostrar.</p>
+    <pre style="font-size:1.1rem;columns:2;max-width:22rem">{% for c in codigos %}{{ c }}
+{% endfor %}</pre>
+    {% endif %}
+    {% if dosfa.activo %}
+      <p><span class="chip ok">✔ Activada</span> Al entrar, después de la contraseña te pide el código de la app del celular.
+        <span class="suave">Te quedan {{ dosfa.quedan }} código(s) de emergencia.</span></p>
+      <details><summary>Códigos de emergencia nuevos</summary>
+        <form method="post" action="{{ P }}/cuenta/2fa" class="filtros"><input type="hidden" name="accion" value="codigos">
+          <label>Código de la app<input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required size="8"></label>
+          <button>Generar 10 nuevos</button></form></details>
+      {% if not dosfa.obligatoria %}
+      <details><summary>Desactivar</summary>
+        <form method="post" action="{{ P }}/cuenta/2fa" class="filtros"><input type="hidden" name="accion" value="desactivar">
+          <label>Contraseña<input name="clave" type="password" autocomplete="current-password" required></label>
+          <label>Código de la app<input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="9" required size="8"></label>
+          <button class="mal">Desactivar</button></form></details>
+      {% else %}<p class="suave">Es obligatoria en este panel. ¿Cambiaste de celular? Pedile a un administrador que te la quite y la configurás de nuevo.</p>{% endif %}
+    {% elif dosfa.pendiente %}
+      <p>1. Instalá en el celular una app de autenticación (<b>Google Authenticator</b>, <b>Microsoft Authenticator</b>, Authy…).<br>
+         2. En la app tocá <b>＋ → Escanear código QR</b> y escaneá este:</p>
+      <div id="qr-2fa" data-uri="{{ dosfa.pendiente[1] }}" style="background:#fff;display:inline-block;padding:10px;border-radius:8px"></div>
+      <p class="suave">¿No podés escanear? Cargá la clave a mano: <code style="user-select:all">{{ dosfa.pendiente[0] }}</code> (tipo «basada en el tiempo»).</p>
+      <p>3. Escribí el código de 6 números que muestra la app:</p>
+      <form method="post" action="{{ P }}/cuenta/2fa" class="filtros"><input type="hidden" name="accion" value="confirmar">
+        <label>Código<input name="codigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required size="8" autofocus></label>
+        <button class="pri">Activar</button></form>
+      <script src="{{ P }}/static/qrcode.js?v=1"></script>
+      <script>(() => { const el = document.getElementById("qr-2fa"); const q = qrcode(0, "M"); q.addData(el.dataset.uri); q.make();
+        el.innerHTML = q.createSvgTag({ cellSize: 5, margin: 0 }); })();</script>
+    {% else %}
+      <p>{% if dosfa.obligatoria %}<span class="chip bad">Obligatoria</span> {% endif %}Además de la contraseña, al entrar se pide un <b>código de un solo uso</b> que genera una app del celular (cambia cada 30 segundos).
+        Aunque alguien sepa tu contraseña, sin tu celular no entra.</p>
+      <form method="post" action="{{ P }}/cuenta/2fa"><input type="hidden" name="accion" value="empezar"><button class="pri">Activar verificación en dos pasos</button></form>
+    {% endif %}
+  </section>
+  {% endif %}
+
   <h2>Cambiar mi contraseña</h2>
   <form method="post" action="{{ P }}/cuenta">
     <label>Contraseña actual<input name="actual" type="password" autocomplete="current-password" required></label>
