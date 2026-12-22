@@ -151,6 +151,15 @@ def cuenta(req: Request, msg: str = ""):
     return _cuenta(req, _requiere(req), msg or None)
 
 
+@app.post(PREFIJO + "/cuenta/vista", response_class=HTMLResponse)
+def cuenta_vista(req: Request, cliente: str = Form("completo")):
+    """Preferencias de vista del usuario: la columna Cliente completa (varias líneas) o en una línea (completa al pasar el mouse)."""
+    _mismo_origen(req)
+    u = _requiere(req)
+    auth.guardar_cliente_corto(u["usuario"], cliente == "corto")
+    return RedirectResponse(f"{PREFIJO}/cuenta?msg={quote('Preferencia de vista guardada.')}", 303)
+
+
 @app.post(PREFIJO + "/cuenta/suplente", response_class=HTMLResponse)
 def cuenta_suplente(req: Request, suplente: str = Form(""), desde: str = Form(""), hasta: str = Form(""), quitar: str = Form("")):
     _mismo_origen(req)

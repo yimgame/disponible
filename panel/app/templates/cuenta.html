@@ -7,6 +7,18 @@
   {% if u.cambiar_clave %}<p class="aviso">Antes de seguir, elegí una contraseña nueva (mínimo 10 caracteres).</p>{% endif %}
   {% if error %}<p class="error">{{ error }}</p>{% endif %}
 
+  {% if not u.cambiar_clave %}
+  <section class="card" id="vista" style="margin-bottom:1rem">
+    <h2>👁 Cómo ver las tablas</h2>
+    <form method="post" action="{{ P }}/cuenta/vista" class="filtros" style="align-items:flex-start;flex-direction:column;gap:.4rem">
+      <label class="switch"><input type="radio" name="cliente" value="completo" {{ '' if u.cliente_corto else 'checked' }}> <b>Cliente completo</b> — se ven todos los destinos (la fila crece en varias líneas)</label>
+      <label class="switch"><input type="radio" name="cliente" value="corto" {{ 'checked' if u.cliente_corto else '' }}> <b>Filas limpias</b> — Cliente en una línea, como FECHAT u HORAT; el texto completo aparece al pasar el mouse</label>
+      <button class="pri">Guardar</button>
+    </form>
+    <p class="suave" style="margin:.4rem 0 0">Vale para el Crono, el Histórico y Custodias. Es solo para vos: cada usuario elige la suya. El ancho de cada columna lo cambiás arrastrando el borde del título.</p>
+  </section>
+  {% endif %}
+
   {% if not u.cambiar_clave and yo %}
   <section class="card" id="vacaciones" style="margin-bottom:1rem">
     <h2>🏖 Vacaciones: quién me cubre</h2>

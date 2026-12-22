@@ -64,7 +64,7 @@ function pintar() {
   VISTA = FT.aplicar(FILAS);
   $("ft-info").innerHTML = FT.activos() ? `· mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : "";
   $("t-c").tBodies[0].innerHTML = VISTA.map((f) => `<tr><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td class="emp">${esc(f.empresa)} <a href="${P}/api/custodias/planillas.pdf?ids=${f.id}" target="_blank" rel="noopener" title="Planilla de esta carga (PDF)">📄</a></td><td class="est-${esc(f.estado)}">${{ rojo: "🔴 ", amarillo: "🟡 ", verde: "🟢 " }[f.estado] || ""}${esc(f.estado_txt)}</td><td>${esc(f.custodia_fecha)}</td><td>${esc(f.custodia_hora)}</td><td>${esc(f.base)}</td>` +
-    COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
+    COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}" title="${esc(f[c.campo])}">${esc(f[c.campo])}</td>`).join("") +
     `<td class="mot">${esc(f.motivo)}</td><td class="suave">${esc((f.registrada || "").slice(5, 16).replace("T", " "))} ${esc(f.registro_por || "")}</td>` +
     `<td class="suave">${f.enviado_en ? "✉ " + esc(f.enviado_en.slice(5, 16).replace("T", " ")) : ""}</td></tr>`).join("")
     || '<tr><td colspan="45" class="vacio">No hay cargas con custodia en ese filtro.</td></tr>';

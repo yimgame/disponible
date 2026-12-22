@@ -7,9 +7,9 @@
 <title>{% block titulo %}Disponible de unidades{% endblock %}</title>
 <script>/* tema elegido por la persona (☀ claro / 🌙 oscuro / automático = el del sistema); se guarda en este navegador */
 try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "dark") document.documentElement.dataset.theme = t; } catch (e) {}</script>
-<link rel="stylesheet" href="{{ P }}/static/panel.css?v=9">
+<link rel="stylesheet" href="{{ P }}/static/panel.css?v=10">
 </head>
-<body>
+<body class="{{ 'cli-corto' if u and u.cliente_corto }}">
 <header class="barra">
   <a class="marca" href="{{ P }}/">🚛 Disponible <span class="suave">· de unidades</span></a>
   {% if u %}

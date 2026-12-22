@@ -151,3 +151,6 @@ button.chat-carga { white-space: nowrap; } button.chat-carga.tiene { border-colo
 
 /* Flota (maestro OTM) */
 #t-flota tr.total td { border-top: 2px solid var(--borde, #444); }
+
+/* Preferencia del usuario (Mi cuenta): Cliente en una línea; el texto completo con el mouse (title) */
+body.cli-corto td.cli { white-space: nowrap !important; min-width: 0 !important; max-width: 22rem; overflow: hidden; text-overflow: ellipsis; }

@@ -54,7 +54,7 @@ function pintar() {
   VISTA = FT.aplicar(FILAS);
   $("ft-info").innerHTML = FT.activos() ? `· mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : "";
   $("t-h").tBodies[0].innerHTML = VISTA.map((f) => `<tr class="${f.facturada ? "fact" : ""}"><td><input type="checkbox" data-sel="${f.id}" ${SEL.has(f.id) ? "checked" : ""}></td><td>${esc(f.base)}</td>` +
-    COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}">${esc(f[c.campo])}</td>`).join("") +
+    COLUMNAS.map((c) => `<td class="${c.campo === "cliente" ? "cli" : ""}" title="${esc(f[c.campo])}">${esc(f[c.campo])}</td>`).join("") +
     `<td class="suave">${esc((f.enviado_en || "").slice(0, 16).replace("T", " "))} ${esc(f.enviado_por || "")}</td></tr>`).join("")
     || '<tr><td colspan="40" class="vacio">No hay cargas en el histórico con ese filtro.</td></tr>';
   $("n-tot").textContent = FILAS.length; $("n-sel").textContent = SEL.size;

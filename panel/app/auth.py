@@ -62,6 +62,8 @@ def iniciar():
                 c.execute(f"ALTER TABLE usuarios ADD COLUMN {col} TEXT")
         if "vista" not in cols:                       # preferencia de cada usuario: clasica | solapas
             c.execute("ALTER TABLE usuarios ADD COLUMN vista TEXT")
+        if "cliente_corto" not in cols:               # 2026-12-22: columna Cliente en una línea (completo con el mouse encima)
+            c.execute("ALTER TABLE usuarios ADD COLUMN cliente_corto INTEGER NOT NULL DEFAULT 0")
         if "anchos" not in cols:                      # 2026-12-22: ancho de columnas de las tablas, por usuario (JSON)
             c.execute("ALTER TABLE usuarios ADD COLUMN anchos TEXT")
         if not c.execute("SELECT 1 FROM usuarios").fetchone():
@@ -396,6 +398,11 @@ def guardar_anchos(usuario, tabla, cols):
     with closing(con()) as c, c:
         c.execute("UPDATE usuarios SET anchos=? WHERE usuario=?", (json.dumps(d, ensure_ascii=False), usuario))
     return d
+
+
+def guardar_cliente_corto(usuario, corto):
+    with closing(con()) as c, c:
+        c.execute("UPDATE usuarios SET cliente_corto=? WHERE usuario=?", (1 if corto else 0, usuario))
 
 
 def guardar_vista(usuario, vista):
