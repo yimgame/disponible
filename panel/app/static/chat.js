@@ -4,6 +4,7 @@
    Chat.abrir(hilo)    → abre una conversación ("carga-<nº>", "tte-<id>", "equipo")
    Mientras una conversación está abierta, trae lo nuevo cada 5 s. Todo el texto se escapa. */
 (function () {
+  let T_BUSCA = null;
   const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
   const hora = (s) => { if (!s) return ""; const hoy = new Date().toISOString().slice(0, 10) === s.slice(0, 10);
     return (hoy ? "" : `${s.slice(8, 10)}/${s.slice(5, 7)} `) + s.slice(11, 16); };
@@ -89,15 +90,39 @@
           <button type="button" class="item" style="width:auto" data-ch="nuevo">✏ Escribir</button></div>
           <small style="color:var(--muted)">${CFG.lado === "panel" ? "Para hablar por una carga, tocá 💬 en la carga del crono." : "Para hablar por una carga, tocá 💬 Mensajes en la carga (pestaña Crono)."}</small>`
           + (CFG.lado === "panel" ? `<button type="button" class="item" data-ch="archivo"><span class="t"><span>🗄 Archivados</span><small>chats de cargas que pasaron al histórico · buscador</small></span></button>` : "") : "";
-      c.innerHTML = nuevo + (r.hilos.length ? r.hilos.map((h) => `<button type="button" class="item ${h.no_leidos ? "nl" : ""}" data-ch="ir" data-hilo="${esc(h.id)}">
+      const buscador = `<div class="nuevo"><input id="ch-bq" type="search" placeholder="🔎 Buscar en todos los chats${CFG.lado === "panel" ? " (también archivados)" : ""}…" style="flex:1" autocomplete="off"></div>
+        <div id="ch-bres" hidden></div>`;
+      c.innerHTML = buscador + '<div id="ch-blista">' + nuevo + (r.hilos.length ? r.hilos.map((h) => `<button type="button" class="item ${h.no_leidos ? "nl" : ""}" data-ch="ir" data-hilo="${esc(h.id)}">
           <span class="t"><span>${esc(h.titulo)}</span>${h.no_leidos ? `<span class="globo">${h.no_leidos}</span>` : `<small>${hora(h.ultimo_en)}</small>`}</span>
           ${h.ultimo ? `<small>${esc(h.ultimo.autor_nombre)}: ${esc(h.ultimo.texto)}</small>` : ""}</button>`).join("")
-        : '<p class="vacio">Todavía no hay conversaciones.</p>');
+        : '<p class="vacio">Todavía no hay conversaciones.</p>') + "</div>";
+      const inp = c.querySelector("#ch-bq");
+      inp.addEventListener("input", () => { clearTimeout(T_BUSCA); T_BUSCA = setTimeout(() => buscarTodo(inp.value), 300); });
     } catch (e) { c.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
   }
 
+  const marca = (t, q) => { const s = esc(t); const x = (q || "").trim(); if (!x) return s;
+    return s.replace(new RegExp(esc(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), (m) => `<mark>${m}</mark>`); };
+  function resultados(hilos, q, vacio) {
+    return hilos.length ? hilos.map((h) => `<button type="button" class="item" data-ch="ir" data-hilo="${esc(h.id)}">
+        <span class="t"><span>${marca(h.titulo, q)}${h.archivado ? ' <small>🗄 archivado</small>' : ""}</span><small>${h.n} msj · ${hora(h.archivado || h.ultimo_en)}</small></span>
+        ${(h.coinciden && h.coinciden.length ? h.coinciden : (h.ultimo ? [h.ultimo] : [])).map((m) => `<small>${esc(m.autor_nombre)}: ${marca(m.texto, q)}</small>`).join("<br>")}</button>`).join("")
+      : `<p class="vacio">${vacio}</p>`;
+  }
+  async function buscarTodo(q) {
+    const c = DLG.querySelector("#ch-cuerpo"), res = c.querySelector("#ch-bres"), lista = c.querySelector("#ch-blista");
+    if (!res) return;
+    q = (q || "").trim();
+    if (!q) { res.hidden = true; lista.hidden = false; return; }
+    res.hidden = false; lista.hidden = true; res.innerHTML = '<p class="vacio">Buscando…</p>';
+    try {
+      const r = await pedir(`/mensajes/buscar?q=${encodeURIComponent(q)}`);
+      const inp = c.querySelector("#ch-bq"); if (!inp || inp.value.trim() !== q) return;     // ya se escribió otra cosa
+      res.innerHTML = resultados(r.hilos, q, `No hay mensajes con «${esc(q)}».`);
+    } catch (e) { res.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+  }
+
   // Archivados (panel): chats de cargas que pasaron al histórico, con buscador en todo el texto
-  let T_BUSCA = null;
   async function archivo(q) {
     const d = dialogo(); clearInterval(T_HILO); HILO = null;
     d.querySelector("#ch-tit").textContent = "🗄 Chats archivados"; d.querySelector("#ch-pie").hidden = true;
@@ -110,16 +135,11 @@
       inp.focus();
     }
     const res = c.querySelector("#ch-res"); res.innerHTML = '<p class="vacio">Buscando…</p>';
-    const marca = (t) => { const s = esc(t); const x = (q || "").trim(); if (!x) return s;
-      return s.replace(new RegExp(esc(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), (m) => `<mark>${m}</mark>`); };
     try {
       const r = await pedir(`/mensajes/archivo?q=${encodeURIComponent(q || "")}`);
       const inp = c.querySelector("#ch-busca");
       if (q !== undefined && inp && inp.value !== q) return;          // llegó una búsqueda vieja: ya hay otra en camino
-      res.innerHTML = r.hilos.length ? r.hilos.map((h) => `<button type="button" class="item" data-ch="ir" data-hilo="${esc(h.id)}">
-          <span class="t"><span>${marca(h.titulo)}</span><small>${h.n} msj · archivado ${hora(h.archivado)}</small></span>
-          ${(h.coinciden && h.coinciden.length ? h.coinciden : (h.ultimo ? [h.ultimo] : [])).map((m) => `<small>${esc(m.autor_nombre)}: ${marca(m.texto)}</small>`).join("<br>")}</button>`).join("")
-        : `<p class="vacio">${q ? "No hay chats archivados con «" + esc(q) + "»." : "Todavía no hay chats archivados."}</p>`;
+      res.innerHTML = resultados(r.hilos, q, q ? "No hay chats archivados con «" + esc(q) + "»." : "Todavía no hay chats archivados.");
     } catch (e) { res.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
     if (!d.open) d.showModal();
   }

@@ -140,26 +140,49 @@ def archivado(hilo):
     return r[0] if r else None
 
 
-def buscar_archivo(q="", limite=60):
-    """Chats archivados: sin texto, los últimos; con texto, los que lo tienen en algún mensaje (o en el título:
-    nº de carga, base, transporte), con hasta 3 mensajes que coinciden."""
+def buscar(q="", hilos=None, solo_archivados=False, lector=None, limite=60):
+    """Buscador de chats. Con texto: los hilos que lo tienen en algún mensaje (texto o autor) o en el título (nº de carga,
+    base, transporte), con hasta 3 mensajes que coinciden; sin texto: los últimos.
+    hilos: lista permitida (None = todos, el panel). solo_archivados: solo el archivo.
+    lector «t:<id>»: un transporte busca solo en lo suyo (no archivados, y en carga solo sus mensajes)."""
     q = str(q or "").strip()[:80]
     like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    tl = int(lector[2:]) if lector and lector.startswith("t:") else None
+    cond, args = [], []
+    if solo_archivados:
+        cond.append("h.archivado IS NOT NULL")
+    elif tl is not None:
+        cond.append("h.archivado IS NULL")
+    if hilos is not None:
+        if not hilos:
+            return []
+        cond.append(f"h.id IN ({','.join('?' * len(hilos))})"); args += list(hilos)
+    msj = "(m.hilo NOT LIKE 'carga-%' OR m.tte_id=?)" if tl is not None else "1=1"
+    margs = [tl] if tl is not None else []
+    where = " AND ".join(cond) or "1=1"
     with closing(con()) as c:
         if q:
-            hs = [dict(r) for r in c.execute("""SELECT * FROM hilos h WHERE archivado IS NOT NULL AND (h.titulo LIKE ? ESCAPE '\\'
-                     OR EXISTS (SELECT 1 FROM mensajes m WHERE m.hilo=h.id AND (m.texto LIKE ? ESCAPE '\\' OR m.autor_nombre LIKE ? ESCAPE '\\')))
-                     ORDER BY ultimo_id DESC LIMIT ?""", (like, like, like, limite))]
+            hs = [dict(r) for r in c.execute(f"""SELECT * FROM hilos h WHERE {where} AND (h.titulo LIKE ? ESCAPE '\\'
+                     OR EXISTS (SELECT 1 FROM mensajes m WHERE m.hilo=h.id AND {msj}
+                                AND (m.texto LIKE ? ESCAPE '\\' OR m.autor_nombre LIKE ? ESCAPE '\\')))
+                     ORDER BY ultimo_id DESC LIMIT ?""", (*args, like, *margs, like, like, limite))]
         else:
-            hs = [dict(r) for r in c.execute("SELECT * FROM hilos WHERE archivado IS NOT NULL ORDER BY archivado DESC, ultimo_id DESC LIMIT ?", (limite,))]
+            hs = [dict(r) for r in c.execute(f"SELECT * FROM hilos h WHERE {where} ORDER BY archivado DESC, ultimo_id DESC LIMIT ?",
+                                             (*args, limite))]
         for h in hs:
-            h["n"] = c.execute("SELECT COUNT(*) FROM mensajes WHERE hilo=?", (h["id"],)).fetchone()[0]
+            h["n"] = c.execute(f"SELECT COUNT(*) FROM mensajes m WHERE m.hilo=? AND {msj}", (h["id"], *margs)).fetchone()[0]
             if q:
-                h["coinciden"] = [dict(r) for r in c.execute("""SELECT id, autor_nombre, texto, creado FROM mensajes WHERE hilo=?
-                    AND (texto LIKE ? ESCAPE '\\' OR autor_nombre LIKE ? ESCAPE '\\') ORDER BY id LIMIT 3""", (h["id"], like, like))]
-            u = c.execute("SELECT autor_nombre, texto, creado FROM mensajes WHERE id=?", (h["ultimo_id"],)).fetchone()
+                h["coinciden"] = [dict(r) for r in c.execute(f"""SELECT m.id, m.autor_nombre, m.texto, m.creado FROM mensajes m
+                    WHERE m.hilo=? AND {msj} AND (m.texto LIKE ? ESCAPE '\\' OR m.autor_nombre LIKE ? ESCAPE '\\') ORDER BY m.id LIMIT 3""",
+                    (h["id"], *margs, like, like))]
+            u = c.execute(f"SELECT m.autor_nombre, m.texto, m.creado FROM mensajes m WHERE m.hilo=? AND {msj} ORDER BY m.id DESC LIMIT 1",
+                          (h["id"], *margs)).fetchone()
             h["ultimo"] = dict(u) if u else None
-    return hs
+    return [h for h in hs if h["n"]]
+
+
+def buscar_archivo(q="", limite=60):
+    return buscar(q, solo_archivados=True, limite=limite)
 
 
 def describir(hilo):

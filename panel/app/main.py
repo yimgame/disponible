@@ -1183,6 +1183,13 @@ def api_msj_archivo(req: Request, q: str = ""):
     return {"ok": True, "hilos": mensajes.buscar_archivo(q)}
 
 
+@app.get(PREFIJO + "/api/mensajes/buscar")
+def api_msj_buscar(req: Request, q: str = ""):
+    """Buscador en TODOS los chats (bandeja y archivados)."""
+    _requiere(req, "gestion")
+    return {"ok": True, "hilos": mensajes.buscar(q)}
+
+
 @app.get(PREFIJO + "/api/mensajes/por-carga")
 def api_msj_por_carga(req: Request):
     u = _requiere(req, "gestion")
@@ -1355,6 +1362,13 @@ def publico_msj_hilos(token: str):
 def _hilo_tte(t, hilo):
     if not mensajes.puede_transporte(t, hilo):
         raise HTTPException(404, "Esa conversación no es de tu transporte")
+
+
+@app.get(PREFIJO + "/publico/t/{token}/mensajes/buscar")
+def publico_msj_buscar(token: str, q: str = ""):
+    """El transporte busca en SUS chats (los de sus cargas, solo lo de cuando la carga era suya, y el general)."""
+    t = _transporte_token(token)
+    return {"ok": True, "hilos": mensajes.buscar(q, hilos=mensajes.hilos_transporte(t), lector=f"t:{t['id']}")}
 
 
 @app.get(PREFIJO + "/publico/t/{token}/mensajes/hilo/{hilo}")
