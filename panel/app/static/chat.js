@@ -52,7 +52,8 @@
     .chat .nuevo { display: flex; gap: .4rem; } .chat .nuevo select { flex: 1; min-width: 0; font: inherit; padding: .4rem; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); }
     .chat .error, .chat .ch-err { color: var(--bad); font-size: .85rem; background: none; padding: 0; border: 0; }
     .chat .ch-err:empty { display: none; }
-    .chat [hidden] { display: none !important; }`;
+    .chat [hidden] { display: none !important; }
+    .chat mark { background: rgba(255, 183, 77, .35); color: inherit; border-radius: 3px; padding: 0 1px; }`;
     document.head.appendChild(s);
   }
 
@@ -69,6 +70,7 @@
       const b = e.target.closest("[data-ch]"); if (!b) return;
       if (b.dataset.ch === "cerrar") DLG.close();
       else if (b.dataset.ch === "volver") bandeja();
+      else if (b.dataset.ch === "archivo") archivo();
       else if (b.dataset.ch === "ir") abrir(b.dataset.hilo);
       else if (b.dataset.ch === "nuevo") { const s = DLG.querySelector("#ch-dest"); if (s && s.value) abrir(s.value); }
     });
@@ -85,7 +87,8 @@
       const nuevo = r.destinos && r.destinos.length ? `<div class="nuevo"><select id="ch-dest" aria-label="Nueva conversación">
           ${r.destinos.map((x) => `<option value="${esc(x.hilo)}">${esc(x.titulo)}</option>`).join("")}</select>
           <button type="button" class="item" style="width:auto" data-ch="nuevo">✏ Escribir</button></div>
-          <small style="color:var(--muted)">${CFG.lado === "panel" ? "Para hablar por una carga, tocá 💬 en la carga del crono." : "Para hablar por una carga, tocá 💬 Mensajes en la carga (pestaña Crono)."}</small>` : "";
+          <small style="color:var(--muted)">${CFG.lado === "panel" ? "Para hablar por una carga, tocá 💬 en la carga del crono." : "Para hablar por una carga, tocá 💬 Mensajes en la carga (pestaña Crono)."}</small>`
+          + (CFG.lado === "panel" ? `<button type="button" class="item" data-ch="archivo"><span class="t"><span>🗄 Archivados</span><small>chats de cargas que pasaron al histórico · buscador</small></span></button>` : "") : "";
       c.innerHTML = nuevo + (r.hilos.length ? r.hilos.map((h) => `<button type="button" class="item ${h.no_leidos ? "nl" : ""}" data-ch="ir" data-hilo="${esc(h.id)}">
           <span class="t"><span>${esc(h.titulo)}</span>${h.no_leidos ? `<span class="globo">${h.no_leidos}</span>` : `<small>${hora(h.ultimo_en)}</small>`}</span>
           ${h.ultimo ? `<small>${esc(h.ultimo.autor_nombre)}: ${esc(h.ultimo.texto)}</small>` : ""}</button>`).join("")
@@ -93,12 +96,40 @@
     } catch (e) { c.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
   }
 
+  // Archivados (panel): chats de cargas que pasaron al histórico, con buscador en todo el texto
+  let T_BUSCA = null;
+  async function archivo(q) {
+    const d = dialogo(); clearInterval(T_HILO); HILO = null;
+    d.querySelector("#ch-tit").textContent = "🗄 Chats archivados"; d.querySelector("#ch-pie").hidden = true;
+    const c = d.querySelector("#ch-cuerpo");
+    if (!c.querySelector("#ch-busca")) {
+      c.innerHTML = `<div class="nuevo"><input id="ch-busca" type="search" placeholder="Buscar en los mensajes, nº de carga, base, transporte…" style="flex:1" autocomplete="off"></div>
+        <small style="color:var(--muted)">Se archivan solos cuando la carga pasa al histórico (solo lectura). Si la carga vuelve al crono, vuelven a la bandeja.</small><div id="ch-res"></div>`;
+      const inp = c.querySelector("#ch-busca");
+      inp.addEventListener("input", () => { clearTimeout(T_BUSCA); T_BUSCA = setTimeout(() => archivo(inp.value), 300); });
+      inp.focus();
+    }
+    const res = c.querySelector("#ch-res"); res.innerHTML = '<p class="vacio">Buscando…</p>';
+    const marca = (t) => { const s = esc(t); const x = (q || "").trim(); if (!x) return s;
+      return s.replace(new RegExp(esc(x).replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi"), (m) => `<mark>${m}</mark>`); };
+    try {
+      const r = await pedir(`/mensajes/archivo?q=${encodeURIComponent(q || "")}`);
+      const inp = c.querySelector("#ch-busca");
+      if (q !== undefined && inp && inp.value !== q) return;          // llegó una búsqueda vieja: ya hay otra en camino
+      res.innerHTML = r.hilos.length ? r.hilos.map((h) => `<button type="button" class="item" data-ch="ir" data-hilo="${esc(h.id)}">
+          <span class="t"><span>${marca(h.titulo)}</span><small>${h.n} msj · archivado ${hora(h.archivado)}</small></span>
+          ${(h.coinciden && h.coinciden.length ? h.coinciden : (h.ultimo ? [h.ultimo] : [])).map((m) => `<small>${esc(m.autor_nombre)}: ${marca(m.texto)}</small>`).join("<br>")}</button>`).join("")
+        : `<p class="vacio">${q ? "No hay chats archivados con «" + esc(q) + "»." : "Todavía no hay chats archivados."}</p>`;
+    } catch (e) { res.innerHTML = `<p class="error">${esc(e.message)}</p>`; }
+    if (!d.open) d.showModal();
+  }
+
   function burbuja(m) {
     return `<div class="burbuja ${m.mio ? "mio" : ""} ${m.lado === "transporte" ? "tte" : ""}" data-id="${m.id}"><div class="de"><b>${esc(m.mio ? "Vos" : m.autor_nombre)}</b><span>${hora(m.creado)}</span></div>
       <div class="tx">${esc(m.texto)}</div></div>`;
   }
 
-  let TTE = null;
+  let TTE = null, ARCH = false;
   async function traer(primera) {
     if (!HILO) return;
     const hilo = HILO;
@@ -106,6 +137,11 @@
       const r = await pedir(`/mensajes/hilo/${encodeURIComponent(hilo)}${primera ? "" : "?desde=" + ULT}`);
       if (hilo !== HILO) return;
       const c = DLG.querySelector("#ch-cuerpo");
+      ARCH = !!r.archivado;
+      if (primera && r.archivado) {
+        DLG.querySelector("#ch-pie").innerHTML = `<small style="color:var(--muted)">🗄 Archivado el ${hora(r.archivado)}: la carga pasó al histórico. Solo lectura.</small>
+          ${CFG.lado === "panel" ? '<button type="button" class="item" style="width:auto" data-ch="archivo">← Archivados</button>' : ""}`;
+      }
       if (primera) { TTE = null; DLG.querySelector("#ch-tit").textContent = r.titulo; c.innerHTML = r.mensajes.length ? "" : '<p class="vacio" id="ch-vacio">Todavía no hay mensajes. Escribí el primero.</p>'; }
       if (r.mensajes.length) {
         const v = c.querySelector("#ch-vacio"); if (v) v.remove();
@@ -146,6 +182,7 @@
     tx.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); enviar(); } });
     if (!d.open) d.showModal();
     await traer(true);
+    if (ARCH) return;                             // archivado: solo lectura, sin sondeo
     tx.focus();
     T_HILO = setInterval(() => { if (!document.hidden) traer(false); }, 5000);
   }

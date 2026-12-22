@@ -8,6 +8,9 @@ Hilos (id de texto):
 Cambio de transporte (2026-12-21): cada mensaje de un hilo de carga guarda el transporte que tenía la carga al
 escribirse (tte_id). Un transporte ve SOLO los mensajes de cuando la carga era suya: si se la pasan a otro, el nuevo
 arranca con el chat vacío y el anterior deja de verlo. El panel ve todo, con un separador «pasa a …».
+Archivo (2026-12-22): cuando la carga pasa al histórico su chat se ARCHIVA solo (hilos.archivado): sale de las bandejas
+y de los no leídos, queda de solo lectura y el transporte deja de verlo. El panel lo encuentra con el buscador de
+archivados (texto de los mensajes, nº de carga, base, transporte, autor). Si la carga vuelve al crono, se desarchiva.
 No leídos: cada lector («u:<usuario>» o «t:<transporte_id>») guarda hasta qué mensaje leyó en cada hilo. El panel es una
 bandeja de equipo: cada usuario ve todos los hilos y lleva su propia marca de leído.
 """
@@ -25,7 +28,8 @@ POR_MINUTO = 20                                  # tope de mensajes por minuto d
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS hilos (
-    id TEXT PRIMARY KEY, tipo TEXT NOT NULL, ref TEXT, titulo TEXT, creado TEXT NOT NULL, ultimo_id INTEGER, ultimo_en TEXT);
+    id TEXT PRIMARY KEY, tipo TEXT NOT NULL, ref TEXT, titulo TEXT, creado TEXT NOT NULL, ultimo_id INTEGER, ultimo_en TEXT,
+    archivado TEXT);
 CREATE TABLE IF NOT EXISTS mensajes (
     id INTEGER PRIMARY KEY AUTOINCREMENT, hilo TEXT NOT NULL, autor TEXT NOT NULL, autor_nombre TEXT, lado TEXT NOT NULL,
     texto TEXT NOT NULL, creado TEXT NOT NULL, tte_id INTEGER);
@@ -49,9 +53,19 @@ def con():
 
 def iniciar():
     os.makedirs(os.path.dirname(DB) or ".", exist_ok=True)
+    _iniciar()
+    try:
+        sincronizar_archivo()
+    except sqlite3.Error:                        # base del disponible todavía sin crono (instalación nueva)
+        pass
+
+
+def _iniciar():
     with closing(con()) as c, c:
         c.execute("PRAGMA journal_mode=WAL")
         c.executescript(ESQUEMA)
+        if "archivado" not in {r[1] for r in c.execute("PRAGMA table_info(hilos)")}:
+            c.execute("ALTER TABLE hilos ADD COLUMN archivado TEXT")
         if "tte_id" not in {r[1] for r in c.execute("PRAGMA table_info(mensajes)")}:
             c.execute("ALTER TABLE mensajes ADD COLUMN tte_id INTEGER")
             # lo anterior: el transporte que escribió, o el que tiene hoy la carga
@@ -104,6 +118,50 @@ def _transporte(tid):
     return dict(r) if r else None
 
 
+def sincronizar_archivo():
+    """Archiva los chats de las cargas que ya no están en el crono (pasaron al histórico) y desarchiva las que volvieron."""
+    with closing(db.con()) as c:
+        en_crono = {r[0] for r in c.execute("SELECT DISTINCT carga FROM crono")}
+        en_hist = {r[0] for r in c.execute("SELECT DISTINCT carga FROM crono_historico")}
+    ahora = db.ahora_iso()
+    n = 0
+    with closing(con()) as c, c:
+        for hid, ref, arch in c.execute("SELECT id, ref, archivado FROM hilos WHERE tipo='carga'").fetchall():
+            if ref in en_crono and arch:
+                c.execute("UPDATE hilos SET archivado=NULL WHERE id=?", (hid,)); n += 1
+            elif ref not in en_crono and ref in en_hist and not arch:
+                c.execute("UPDATE hilos SET archivado=? WHERE id=?", (ahora, hid)); n += 1
+    return n
+
+
+def archivado(hilo):
+    with closing(con()) as c:
+        r = c.execute("SELECT archivado FROM hilos WHERE id=?", (hilo,)).fetchone()
+    return r[0] if r else None
+
+
+def buscar_archivo(q="", limite=60):
+    """Chats archivados: sin texto, los últimos; con texto, los que lo tienen en algún mensaje (o en el título:
+    nº de carga, base, transporte), con hasta 3 mensajes que coinciden."""
+    q = str(q or "").strip()[:80]
+    like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+    with closing(con()) as c:
+        if q:
+            hs = [dict(r) for r in c.execute("""SELECT * FROM hilos h WHERE archivado IS NOT NULL AND (h.titulo LIKE ? ESCAPE '\\'
+                     OR EXISTS (SELECT 1 FROM mensajes m WHERE m.hilo=h.id AND (m.texto LIKE ? ESCAPE '\\' OR m.autor_nombre LIKE ? ESCAPE '\\')))
+                     ORDER BY ultimo_id DESC LIMIT ?""", (like, like, like, limite))]
+        else:
+            hs = [dict(r) for r in c.execute("SELECT * FROM hilos WHERE archivado IS NOT NULL ORDER BY archivado DESC, ultimo_id DESC LIMIT ?", (limite,))]
+        for h in hs:
+            h["n"] = c.execute("SELECT COUNT(*) FROM mensajes WHERE hilo=?", (h["id"],)).fetchone()[0]
+            if q:
+                h["coinciden"] = [dict(r) for r in c.execute("""SELECT id, autor_nombre, texto, creado FROM mensajes WHERE hilo=?
+                    AND (texto LIKE ? ESCAPE '\\' OR autor_nombre LIKE ? ESCAPE '\\') ORDER BY id LIMIT 3""", (h["id"], like, like))]
+            u = c.execute("SELECT autor_nombre, texto, creado FROM mensajes WHERE id=?", (h["ultimo_id"],)).fetchone()
+            h["ultimo"] = dict(u) if u else None
+    return hs
+
+
 def describir(hilo):
     """→ (tipo, ref, título) o Error si el hilo no es válido / no existe lo que nombra."""
     if not _HILO.match(hilo or ""):
@@ -128,6 +186,8 @@ def puede_transporte(t, hilo):
     if hilo == f"tte-{t['id']}":
         return True
     if hilo.startswith("carga-"):
+        if archivado(hilo):                      # la carga pasó al histórico: el transporte ya no ve el chat
+            return False
         return hilo[6:] in _cargas_de(t["id"])
     return False
 
@@ -147,6 +207,8 @@ def escribir(hilo, autor, autor_nombre, lado, texto):
     if len(texto) > MAX_TEXTO:
         raise Error(f"El mensaje es muy largo (máximo {MAX_TEXTO} letras).")
     tipo, ref, titulo = describir(hilo)
+    if archivado(hilo):
+        raise Error("La carga pasó al histórico: el chat está archivado (solo lectura).")
     ahora = db.ahora_iso()
     tte_id = None
     if tipo == "carga":
@@ -191,13 +253,14 @@ def leer(hilo, lector, desde=0, marcar=True):
             if f["tte_id"] not in nombres:
                 nombres[f["tte_id"]] = (_transporte(f["tte_id"]) or {}).get("nombre", f"transporte {f['tte_id']}")
             f["tte"] = nombres[f["tte_id"]]
-    return {"hilo": hilo, "tipo": tipo, "titulo": titulo, "mensajes": filas}
+    return {"hilo": hilo, "tipo": tipo, "titulo": titulo, "mensajes": filas, "archivado": archivado(hilo)}
 
 
 def _no_leidos_sql(filtro=""):
     # un transporte (lector «t:<id>») no cuenta los mensajes de carga de cuando la carga era de otro
     return f"""SELECT m.hilo, COUNT(*) n FROM mensajes m LEFT JOIN leidos l ON l.hilo=m.hilo AND l.lector=?
                WHERE m.id > COALESCE(l.ultimo_id, 0) AND m.autor<>?
+                 AND m.hilo NOT IN (SELECT id FROM hilos WHERE archivado IS NOT NULL)
                  AND (? NOT LIKE 't:%' OR m.hilo NOT LIKE 'carga-%' OR m.tte_id = CAST(substr(?, 3) AS INTEGER)) {filtro}
                GROUP BY m.hilo"""
 
@@ -218,10 +281,10 @@ def lista(lector, hilos=None, limite=200):
     nl = no_leidos(lector, hilos)
     with closing(con()) as c:
         if hilos is None:
-            hs = [dict(r) for r in c.execute("SELECT * FROM hilos ORDER BY ultimo_id DESC LIMIT ?", (limite,))]
+            hs = [dict(r) for r in c.execute("SELECT * FROM hilos WHERE archivado IS NULL ORDER BY ultimo_id DESC LIMIT ?", (limite,))]
         elif hilos:
             q = ",".join("?" * len(hilos))
-            hs = [dict(r) for r in c.execute(f"SELECT * FROM hilos WHERE id IN ({q}) ORDER BY ultimo_id DESC", hilos)]
+            hs = [dict(r) for r in c.execute(f"SELECT * FROM hilos WHERE id IN ({q}) AND archivado IS NULL ORDER BY ultimo_id DESC", hilos)]
         else:
             hs = []
         for h in hs:

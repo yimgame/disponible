@@ -1175,6 +1175,14 @@ def api_msj_hilos(req: Request):
     return {"ok": True, "hilos": mensajes.lista(_lector(u)), "destinos": [{"hilo": "equipo", "titulo": "👥 Equipo (interno del panel)"}] + ttes}
 
 
+@app.get(PREFIJO + "/api/mensajes/archivo")
+def api_msj_archivo(req: Request, q: str = ""):
+    """Chats archivados (cargas que pasaron al histórico), con buscador en todo el texto."""
+    _requiere(req, "gestion")
+    mensajes.sincronizar_archivo()
+    return {"ok": True, "hilos": mensajes.buscar_archivo(q)}
+
+
 @app.get(PREFIJO + "/api/mensajes/por-carga")
 def api_msj_por_carga(req: Request):
     u = _requiere(req, "gestion")

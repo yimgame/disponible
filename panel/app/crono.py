@@ -783,7 +783,17 @@ def enviar_historico(ids, usuario):
                         base=", ".join(sorted({f["base"] for f in filas})),
                         carga=", ".join(f["carga"] for f in filas)[:300],
                         sin_facturar=sum(1 for f in filas if not f["facturada"]) or None)
+        _archivo_chats()
     return len(filas)
+
+
+def _archivo_chats():
+    """El chat de una carga se archiva al pasar al histórico (y se desarchiva si vuelve). Nunca traba lo del crono."""
+    try:
+        from . import mensajes
+        mensajes.sincronizar_archivo()
+    except Exception:
+        pass
 
 
 def historico(desde=None, hasta=None, base="", transporte_id=None, texto=""):
@@ -826,6 +836,7 @@ def volver_del_historico(hids, usuario):
             vueltas.append(h)
     for h in vueltas:                     # fuera de la transacción (si no: database is locked)
         registro.anotar("volvio_del_historico", usuario, "analista", carga=h["carga"], base=h["base"])
+    _archivo_chats()
     return {"vueltas": len(vueltas), "ya_estaban": ya}
 
 
