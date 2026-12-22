@@ -248,6 +248,25 @@ async def api_preferencias(req: Request):
     return {"ok": True, "vista": b.get("vista")}
 
 
+@app.get(PREFIJO + "/api/preferencias/anchos")
+def api_anchos(req: Request):
+    """Anchos de columnas que guardó el usuario (todas las tablas del panel)."""
+    u = _requiere(req)
+    return {"ok": True, "anchos": auth.anchos(u["usuario"])}
+
+
+@app.post(PREFIJO + "/api/preferencias/anchos")
+async def api_anchos_guardar(req: Request):
+    _mismo_origen(req)
+    u = _requiere(req)
+    b = await req.json()
+    try:
+        auth.guardar_anchos(u["usuario"], b.get("tabla"), b.get("anchos"))
+    except ValueError as e:
+        return _err(e)
+    return {"ok": True}
+
+
 @app.get(PREFIJO + "/api/estado")
 def api_estado(req: Request, fecha: str = "", transporte: str = ""):
     _requiere(req)

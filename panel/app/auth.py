@@ -6,6 +6,7 @@ Roles (2026-12-07):
   analista  todo (crono, asignar, transportes, importar…); en Liberaciones solicita, no aprueba
 Los transportes (coordinadores) NO entran al panel: usan su link (token). Los roles viejos operador/consulta pasan a analista.
 """
+import json
 import os
 import re
 import secrets
@@ -61,6 +62,8 @@ def iniciar():
                 c.execute(f"ALTER TABLE usuarios ADD COLUMN {col} TEXT")
         if "vista" not in cols:                       # preferencia de cada usuario: clasica | solapas
             c.execute("ALTER TABLE usuarios ADD COLUMN vista TEXT")
+        if "anchos" not in cols:                      # 2026-12-22: ancho de columnas de las tablas, por usuario (JSON)
+            c.execute("ALTER TABLE usuarios ADD COLUMN anchos TEXT")
         if not c.execute("SELECT 1 FROM usuarios").fetchone():
             usuario = os.environ.get("PANEL_ADMIN_USER", "admin")
             clave = os.environ.get("PANEL_ADMIN_PASSWORD")
@@ -357,6 +360,42 @@ def activar(usuario, activo):
 
 
 VISTAS = ("clasica", "solapas")
+
+
+def anchos(usuario):
+    """{tabla: {columna: px}} que guardó el usuario."""
+    with closing(con()) as c:
+        r = c.execute("SELECT anchos FROM usuarios WHERE usuario=?", (usuario,)).fetchone()
+    try:
+        d = json.loads(r[0]) if r and r[0] else {}
+    except ValueError:
+        d = {}
+    return d if isinstance(d, dict) else {}
+
+
+def guardar_anchos(usuario, tabla, cols):
+    """Guarda los anchos de UNA tabla (cols vacío/None = volver al automático). Con topes, que viene del navegador."""
+    tabla = str(tabla or "").strip()[:120]
+    if not tabla:
+        raise ValueError("Falta la tabla.")
+    limpio = {}
+    for k, v in list((cols or {}).items())[:80]:
+        try:
+            px = int(float(v))
+        except (TypeError, ValueError):
+            continue
+        if str(k).strip():
+            limpio[str(k).strip()[:60]] = max(30, min(1500, px))
+    d = anchos(usuario)
+    if limpio:
+        d[tabla] = limpio
+    else:
+        d.pop(tabla, None)
+    if len(d) > 150:                              # tope: se van las más viejas
+        d = dict(list(d.items())[-150:])
+    with closing(con()) as c, c:
+        c.execute("UPDATE usuarios SET anchos=? WHERE usuario=?", (json.dumps(d, ensure_ascii=False), usuario))
+    return d
 
 
 def guardar_vista(usuario, vista):
