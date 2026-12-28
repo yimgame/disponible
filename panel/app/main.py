@@ -16,6 +16,7 @@ from datetime import date, timedelta
 from urllib.parse import quote, urlparse
 
 from fastapi import FastAPI, Form, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -963,16 +964,16 @@ async def importar(req: Request, tipo: str):
     b = await req.json()
     simular = b.get("simular", True) is not False
     filas = b.get("filas") or []
-    if tipo == "unidades":
-        r = logica.importar_unidades(filas, simular)
-    elif tipo == "gcg":
-        r = logica.importar_gcg(filas, simular)
-    elif tipo == "bloqueados":
-        r = logica.importar_bloqueados(filas, u["usuario"], simular, b.get("reemplazar", True) is not False)
-    elif tipo == "proveedores":
-        r = logica.importar_proveedores(filas, simular)
-    else:
+    # en otro hilo: mientras se importa, el panel le sigue contestando a los demás
+    hacer = {"unidades": lambda: logica.importar_unidades(filas, simular), "gcg": lambda: logica.importar_gcg(filas, simular),
+             "bloqueados": lambda: logica.importar_bloqueados(filas, u["usuario"], simular, b.get("reemplazar", True) is not False),
+             "proveedores": lambda: logica.importar_proveedores(filas, simular)}.get(tipo)
+    if not hacer:
         raise HTTPException(404)
+    try:
+        r = await run_in_threadpool(hacer)
+    except logica.Error as e:
+        return _err(e)
     return {"ok": True, "simulado": simular, **r}
 
 

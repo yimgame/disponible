@@ -31,7 +31,7 @@ ACCIONES = {
     "publico_difusion": "Publicó una difusión a los transportes", "cerro_difusion": "Cerró una difusión", "reabrio_difusion": "Reabrió una difusión",
     "respondio_difusion": "Respondió una difusión (tengo unidad)", "puso_unidad_difusion": "Puso una unidad en una difusión (extra a la cuota)", "retiro_respuesta_difusion": "Retiró su respuesta a una difusión",
     "envio_historico": "Mandó cargas al Histórico", "volvio_del_historico": "Volvió una carga del Histórico al crono",
-    "asigno_custodia": "Asignó empresa de custodia", "mando_mail_custodia": "Mandó cargas a la empresa de custodia", "agrego_bloqueo": "Agregó un bloqueo manual", "quito_bloqueo": "Quitó un bloqueo manual",
+    "asigno_custodia": "Asignó empresa de custodia", "mando_mail_custodia": "Mandó cargas a la empresa de custodia", "importo_bloqueados": "Actualizó la lista de bloqueados", "agrego_bloqueo": "Agregó un bloqueo manual", "quito_bloqueo": "Quitó un bloqueo manual",
     "facturada": "Marcó facturada", "no_facturada": "Quitó facturada", "edito_carga": "Editó la carga",
     "borro_carga": "Borró la carga", "importo_crono": "Cargó / actualizó el crono",
 }

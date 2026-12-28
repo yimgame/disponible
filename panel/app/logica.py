@@ -979,20 +979,31 @@ def importar_bloqueados(filas, usuario, simular=True, reemplazar=True):
             nuevos.append(("chofer", d, motivo)); r["choferes"] += 1; ok = True
         r["invalidas"] += not ok
     r["duenos"] = len(duenos)
-    if simular:
-        with closing(db.con()) as c:
-            r["desactivados"] = c.execute("SELECT COUNT(*) FROM bloqueos WHERE origen='lista' AND activo=1").fetchone()[0] if reemplazar else 0
-        return r
+    finales = {(t, k): m for t, k, m in nuevos}
+    if not finales:
+        raise Error("No encontré ninguna patente ni DNI válido: no se cambió nada.")
+    # Todo en UNA transacción: es rápido y nadie ve una lista a medias (antes se daba de baja la vieja y se cargaba de a uno).
     with closing(db.con()) as c, c:
-        if reemplazar:
-            r["desactivados"] = c.execute("UPDATE bloqueos SET activo=0 WHERE origen='lista' AND activo=1").rowcount
-    for tipo, clave, motivo in nuevos:
-        agregar_bloqueo(tipo, clave, motivo, usuario, origen="lista")
-    with closing(db.con()) as c, c:                # de quién es cada unidad (para el control de dueño), sin pisar el maestro
-        for p, prov in duenos.items():
-            c.execute("""INSERT INTO unidades (patente, nro_proveedor, bloqueado, actualizado) VALUES (?,?,0,?)
+        hay = {(x["tipo"], x["clave"]): x for x in c.execute("SELECT id, tipo, clave, motivo, activo FROM bloqueos WHERE origen='lista'")}
+        altas = [k for k in finales if k not in hay or not hay[k]["activo"]]
+        motivos = [k for k in finales if k in hay and hay[k]["activo"] and (hay[k]["motivo"] or "") != finales[k]]
+        bajas = [k for k, x in hay.items() if x["activo"] and k not in finales] if reemplazar else []
+        r.update(altas=len(altas), cambian_motivo=len(motivos), desactivados=len(bajas), sin_cambios=len(finales) - len(altas) - len(motivos))
+        if simular:
+            return r
+        ahora = db.ahora_iso()
+        c.executemany("""INSERT INTO bloqueos (tipo, clave, motivo, origen, activo, creado, creado_por) VALUES (?,?,?,'lista',1,?,?)
+                         ON CONFLICT(tipo, clave, origen) DO UPDATE SET motivo=excluded.motivo, activo=1, creado=excluded.creado, creado_por=excluded.creado_por""",
+                      [(t, k, finales[(t, k)], ahora, usuario) for t, k in altas])
+        c.executemany("UPDATE bloqueos SET motivo=? WHERE id=?", [(finales[k], hay[k]["id"]) for k in motivos])
+        c.executemany("UPDATE bloqueos SET activo=0 WHERE id=?", [(hay[k]["id"],) for k in bajas])
+        # de quién es cada unidad (para el control de dueño), sin pisar el maestro
+        c.executemany("""INSERT INTO unidades (patente, nro_proveedor, bloqueado, actualizado) VALUES (?,?,0,?)
                          ON CONFLICT(patente) DO UPDATE SET nro_proveedor=COALESCE(unidades.nro_proveedor, excluded.nro_proveedor)""",
-                      (p, prov, db.ahora_iso()))
+                      [(p, prov, ahora) for p, prov in duenos.items()])
+    lista = lambda ks: ", ".join(("DNI " if t == "chofer" else "") + k for t, k in ks[:80]) + (" …" if len(ks) > 80 else "")      # noqa: E731
+    registro.anotar("importo_bloqueados", usuario, "analista", en_lista=len(finales), nuevos=len(altas), ya_no_estan=len(bajas),
+                    detalle_nuevos=lista(altas) or None, detalle_bajas=lista(bajas) or None)
     return r
 
 
