@@ -111,7 +111,7 @@ async function leer(tipo, archivo) {
 const TXT = {
   unidades: (d) => `<b>${d.leidas}</b> unidades (${d.nuevas} nuevas, ${d.actualizadas} actualizadas) · refri ${d.refri} · seco ${d.seco} · <b>${d.bloqueadas}</b> bloqueadas` + (d.invalidas ? ` · ${d.invalidas} patentes inválidas` : ""),
   gcg: (d) => `<b>${d.trabajadores}</b> trabajadores · <b>${d.vehiculos}</b> vehículos · ${d.no_habilitados} no habilitados · ${d.documentos} documentos con fecha` + (d.invalidas ? ` · ${d.invalidas} sin DNI/dominio` : ""),
-  bloqueados: (d) => `<b>${d.unidades}</b> unidades y <b>${d.choferes}</b> choferes bloqueados` + ` · <b>${d.altas}</b> nuevos, <b>${d.desactivados}</b> ya no están (quedan liberados), ${d.sin_cambios} sin cambios` + (d.cambian_motivo ? `, ${d.cambian_motivo} con otro motivo` : "") + (d.invalidas ? ` · ${d.invalidas} filas sin patente ni DNI` : "")
+  bloqueados: (d) => `<b>${d.unidades}</b> unidades y <b>${d.choferes}</b> choferes bloqueados` + ` · <b>${d.altas}</b> nuevos, <b>${d.desactivados}</b> ya no están (quedan liberados), ${d.sin_cambios} sin cambios` + (d.cambian_motivo ? `, ${d.cambian_motivo} con otro motivo` : "") + `<br>${d.filas} filas leídas` + (d.repetidas ? ` · ${d.repetidas} repetidas` : "") + (d.invalidas ? ` · <b>${d.invalidas} sin patente ni DNI válido, NO entraron:</b> ${d.invalidas_cuales.map(esc).join(" · ")}` : "")
     + (d.duenos ? ` · dueño (nº de proveedor) de <b>${d.duenos}</b> unidades para controlar que cada transporte cargue solo las suyas` : ""),
   proveedores: (d) => `<b>${d.proveedores}</b> proveedores · ${d.con_cuit} con CUIT` + (d.transportes_cuit ? ` · se completa el CUIT de <b>${d.transportes_cuit}</b> transporte(s)` : "")
     + (d.invalidas ? ` · ${d.invalidas} filas sin nº de proveedor` : "")

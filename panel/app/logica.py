@@ -34,7 +34,8 @@ def patente_valida(p):
 
 
 def norm_dni(d):
-    d = re.sub(r"\D", "", str(d or "").split(".")[0]).lstrip("0")
+    # Excel puede mandar 32540362.0; y a mano se escribe 32.540.362 (antes los puntos cortaban el número y el DNI se perdía)
+    d = re.sub(r"\D", "", re.sub(r"\.0$", "", str(d or "").strip())).lstrip("0")
     return d if re.fullmatch(r"\d{6,12}", d) else ""
 
 
@@ -960,7 +961,7 @@ def importar_proveedores(filas, simular=True):
 
 def importar_bloqueados(filas, usuario, simular=True, reemplazar=True):
     """Lista de bloqueados (patente y/o DNI + motivo). reemplazar: la lista nueva reemplaza a la anterior volcada."""
-    r = {"unidades": 0, "choferes": 0, "invalidas": 0, "desactivados": 0, "duenos": 0}
+    r = {"unidades": 0, "choferes": 0, "invalidas": 0, "desactivados": 0, "duenos": 0, "filas": len(filas), "invalidas_cuales": []}
     nuevos, duenos = [], {}
     for f in filas:
         if f.get("id_vehiculo") and not (f.get("patente") or f.get("dni")):     # exporte de JDE: una sola columna
@@ -977,11 +978,15 @@ def importar_bloqueados(filas, usuario, simular=True, reemplazar=True):
             nuevos.append(("unidad", p, motivo)); r["unidades"] += 1; ok = True
         if d:
             nuevos.append(("chofer", d, motivo)); r["choferes"] += 1; ok = True
-        r["invalidas"] += not ok
+        if not ok:
+            r["invalidas"] += 1
+            if len(r["invalidas_cuales"]) < 20:
+                r["invalidas_cuales"].append(" ".join(dict.fromkeys(str(f.get(k)).strip() for k in ("id_vehiculo", "patente", "dni", "motivo") if f.get(k)))[:80] or "fila vacía")
     r["duenos"] = len(duenos)
     finales = {(t, k): m for t, k, m in nuevos}
     if not finales:
         raise Error("No encontré ninguna patente ni DNI válido: no se cambió nada.")
+    r.update(unidades=sum(t == "unidad" for t, _ in finales), choferes=sum(t == "chofer" for t, _ in finales), repetidas=len(nuevos) - len(finales))
     # Todo en UNA transacción: es rápido y nadie ve una lista a medias (antes se daba de baja la vieja y se cargaba de a uno).
     with closing(db.con()) as c, c:
         hay = {(x["tipo"], x["clave"]): x for x in c.execute("SELECT id, tipo, clave, motivo, activo FROM bloqueos WHERE origen='lista'")}
