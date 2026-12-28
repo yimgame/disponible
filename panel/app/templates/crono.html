@@ -232,7 +232,7 @@ td.tte .chip { font-size: .72rem; }
 <script src="{{ P }}/static/filtros.js?v=1"></script>
 <script>
 const P = "{{ P }}", GESTION = {{ 'true' if gestion else 'false' }}, HOY = "{{ hoy }}";
-const COLUMNAS = {{ columnas|tojson }};
+const COLUMNAS = {{ columnas|tojson }}, EDITABLES = {{ editables|tojson }};   // EDITABLES: los campos sueltos (custodia y su nota por separado)
 </script>
 {% raw %}
 <script>
@@ -318,8 +318,8 @@ function pintar() {
       }
       if (c.campo === "carga" && f.cross && f.cross.length)   // cross docking: la misma carga en varias bases
         return `<td class="nw">${esc(v)} <span class="chip warn" title="Cross docking — carga en: ${esc(f.cross.map((x) => `${x.base} ${x.fecha_p || ""} ${x.hora_p || ""}`).join(" → "))}">🔀 CROSS ${f.cross.findIndex((x) => x.id === f.id) + 1}/${f.cross.length}</span></td>`;
-      if (c.campo === "custodia") {            // custodia: 🔴 sin informar a la empresa · 🟡 informada / vista · 🟢 móvil confirmado
-        const cu = f.cust, pide = !vacia(v) && !["0", "NO"].includes(String(v).trim().toUpperCase());
+      if (c.campo === "custodia_txt") {        // una sola columna: lo de la planilla + la nota. Custodia: 🔴 sin informar a la empresa · 🟡 informada / vista · 🟢 móvil confirmado
+        const cu = f.cust, pl = f.custodia ?? "", pide = !vacia(pl) && !["0", "NO"].includes(String(pl).trim().toUpperCase());
         if (cu && cu.estado !== "na") {
           const ico = { rojo: "🔴", amarillo: "🟡", verde: "🟢" }[cu.estado];
           return `<td class="cus-${cu.estado}" title="${esc(cu.empresa)} — ${esc(cu.estado_txt)}">${ico} ${esc(cu.empresa)}${cu.rechazada ? " ✖ no cubre" : cu.movil ? " · " + esc(cu.movil.split(" · ")[0]) : ""}<br><small>${esc(v)}</small></td>`;
@@ -688,9 +688,9 @@ $("a-lista").onclick = async (e) => {
 function abrirEditar(id) {
   const f = FILAS.find((x) => x.id === id); ACTUAL = id;
   $("e-carga").textContent = f.carga;
-  const bloq = f.uso_id ? ["transporte", "chofer", "dni", "tractor", "semi", "pl_unidad"] : [];
-  $("e-campos").innerHTML = COLUMNAS.filter((c) => c.campo !== "carga").map((c) =>
-    `<label>${esc(c.titulo)}${c.campo.endsWith("unidad") ? " (unidad)" : c.campo === "custodia_nota" ? " (nota)" : ""}
+  const bloq = f.uso_id ? ["transporte", "chofer", "dni", "tractor", "semi"] : [];
+  $("e-campos").innerHTML = EDITABLES.filter((c) => c.campo !== "carga").map((c) =>
+    `<label>${esc(c.titulo)}${c.campo === "custodia_nota" ? " (nota)" : ""}
       <input data-campo="${c.campo}" value="${esc(f[c.campo] ?? "")}" ${bloq.includes(c.campo) ? 'disabled title="Viene de la unidad asignada: quitá la asignación para cambiarlo"' : ""}></label>`).join("");
   $("d-editar").showModal();
 }
@@ -728,7 +728,7 @@ if (GESTION) {
     if (!FILAS_ARCH && !cuerpo.texto.trim()) return alert("Pegá las filas del crono o elegí el archivo.");
     try {
       const d = await api("/api/crono/importar", cuerpo);
-      const cols = COLUMNAS.filter((c) => d.vista.some((f) => f[c.campo]));
+      const cols = EDITABLES.filter((c) => d.vista.some((f) => f[c.campo]));
       $("c-res").innerHTML = `<p>${simular ? "Revisión" : "✔ Cargado"}: <b>${d.leidas}</b> cargas · <b>${d.nuevas}</b> nuevas · <b>${d.actualizadas}</b> se actualizan · ${d.sin_cambios} sin cambios`
         + (d.repetidas ? ` · ${d.repetidas} repetidas en lo pegado` : "")
         + (d.sin_vincular.length ? `<br>⚠ Transportes que no reconozco: <b>${d.sin_vincular.map(esc).join(", ")}</b> (después los vinculás)` : "")

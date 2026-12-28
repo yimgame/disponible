@@ -180,7 +180,7 @@ def listar(desde=None, hasta=None, empresa_id=None, base="", texto=""):
 
 def _armar(r):
     f = _fila_viva(r)
-    return {**{k: f.get(k) for k, _, _ in crono.COLUMNAS}, "base": r["base"], "carga": r["carga"],
+    return {**{k: f.get(k) for k, _, _ in crono.COLUMNAS}, "custodia_txt": crono.custodia_txt(f), "base": r["base"], "carga": r["carga"],
             "id": r["id"], "empresa_id": r["empresa_id"], "empresa": r["empresa"], "motivo": r["motivo"] or "",
             "custodia_fecha": (f"{r['fecha'][8:10]}/{r['fecha'][5:7]}/{r['fecha'][:4]}" if r.get("fecha") else ""), "custodia_hora": r.get("hora") or "",
             "registrada": r["creado"], "registro_por": r["usuario"], "enviado_en": r["enviado_en"], "enviado_a": r["enviado_a"],

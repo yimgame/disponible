@@ -670,7 +670,8 @@ def crono_pagina(req: Request):
         "u": u, "gestion": "gestion" in u["puede"], "bases": [b for b in logica.bases(solo_activas=True)],
         "transportes": logica.transportes(solo_activos=True, tipo="transporte"), "custodias": logica.transportes(True, "custodia"),
         "hoy": db.hoy(),
-        "columnas": [{"campo": c, "titulo": t} for c, t, _ in crono.COLUMNAS]})
+        "columnas": [{"campo": c, "titulo": t} for c, t, _ in crono.VISIBLES],
+        "editables": [{"campo": c, "titulo": t} for c, t, _ in crono.EDITABLES]})
 
 
 @app.get(PREFIJO + "/api/crono")
@@ -1006,7 +1007,7 @@ def salud():
 
 # ------------------------------------------------------------------ Histórico y Custodias (2026-12-08)
 def _cols_crono():
-    return [{"campo": c, "titulo": t} for c, t, _ in crono.COLUMNAS]
+    return [{"campo": c, "titulo": t} for c, t, _ in crono.VISIBLES]
 
 
 @app.get(PREFIJO + "/historico", response_class=HTMLResponse)
@@ -1117,7 +1118,7 @@ def _mail_custodia(filas, e, para, u, xlsx=None):
         adjuntos.append((f"planilla-custodia-{f['carga']}.pdf", custodias.pdf([f]), "application/pdf"))
         links.append((f["carga"], mail.enlace(f"{PREFIJO}/publico/custodia/{custodias.token(f['id'])}.pdf")))
     app_link = mail.enlace(f"/cargar?t={e['token']}") if e.get("token") else ""
-    cols = [("base", "BASE")] + [(c, t) for c, t, _ in crono.COLUMNAS]
+    cols = [("base", "BASE")] + [(c, t) for c, t, _ in crono.VISIBLES]
     asunto, intro, intro_txt = mail.plantilla("custodia", empresa=e["nombre"], cantidad=len(filas), fecha=db.hoy(),
                                               cargas=", ".join(dict.fromkeys(f["carga"] for f in filas)),
                                               base=", ".join(sorted({f["base"] for f in filas if f.get("base")})),
@@ -1437,7 +1438,7 @@ async def api_crono_mail(req: Request):
                          transporte_id=t["id"], sin_fecha=False)["filas"]
     if not filas:
         return _err("No hay cargas de ese transporte en el rango.")
-    cols = [(c, tt) for c, tt, _ in crono.COLUMNAS]
+    cols = [(c, tt) for c, tt, _ in crono.VISIBLES]
     d0, d1 = b.get("desde") or "", b.get("hasta") or ""
     rango = f"del {d0[8:10]}/{d0[5:7]} al {d1[8:10]}/{d1[5:7]}" if d0 and d1 else ""
     asunto, intro, intro_txt = mail.plantilla("transporte", empresa=t["nombre"], cantidad=len(filas), rango=rango, fecha=db.hoy(),
@@ -1621,7 +1622,7 @@ def publico_crono(token: str):
     """Pestaña «Crono» del transporte: solo sus cargas (unos días atrás y los próximos)."""
     t = _transporte_token(token)
     return {"ok": True, "transporte": t["nombre"], "filas": _crono_tte(t),
-            "columnas": [{"campo": c, "titulo": tt} for c, tt, _ in crono.COLUMNAS]}
+            "columnas": [{"campo": c, "titulo": tt} for c, tt, _ in crono.VISIBLES]}
 
 
 # Pestaña «Choferes»: los que fue informando en el disponible, con GCG (qué debe, bloqueado) y el celular.

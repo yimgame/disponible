@@ -43,6 +43,20 @@ COLUMNAS = [
     ("custodia_nota", "Custodia", ["custodia"]),  # la segunda columna «Custodia» (nº / «Bajar JDE»…)
 ]
 CAMPOS = [c for c, _, _ in COLUMNAS]
+# Lo que se muestra (pantallas, Excel y mails): una sola PL (la de la carga; la capacidad de la unidad está en el maestro) y una sola
+# Custodia, que junta la de la planilla con la nota. La planilla se sigue leyendo con todas sus columnas (COLUMNAS).
+VISIBLES = [("custodia_txt", t, a) if c == "custodia" else (c, t, a) for c, t, a in COLUMNAS if c not in ("pl_unidad", "custodia_nota")]
+EDITABLES = [x for x in COLUMNAS if x[0] != "pl_unidad"]
+
+
+def custodia_txt(f):
+    """«GSM» + «GSM 22/12/26 16:00 hs» → «GSM 22/12/26 16:00 hs»; «Bajar JDE» + «GSM …» → «Bajar JDE · GSM …»."""
+    a, b = (" ".join(str(f.get(k) or "").split()) for k in ("custodia", "custodia_nota"))
+    if not b or b in ("-", "--"):
+        return a
+    if a.upper() in ("", "-", "--", "0", "NO") or a.lower() in b.lower():
+        return b
+    return a if b.lower() in a.lower() else f"{a} · {b}"
 ASIGNACION = ("transporte_id", "transporte", "chofer", "dni", "tractor", "semi", "pl_unidad")
 
 
@@ -300,6 +314,8 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
         t = norm(texto)
         filas = [f for f in filas if t in norm(" ".join(str(f.get(k) or "") for k in CAMPOS))]
     marcar_cross(filas)
+    for f in filas:
+        f["custodia_txt"] = custodia_txt(f)
     return {"desde": d0, "hasta": d1, "filas": filas, "fuera": fuera,
             "resumen": {"cargas": len(filas), "facturadas": sum(f["facturada"] for f in filas),
                         "asignadas": sum(1 for f in filas if not f["facturada"] and not _vacio(f["tractor"])),
@@ -832,7 +848,8 @@ def historico(desde=None, hasta=None, base="", transporte_id=None, texto=""):
             t = f"%{texto.strip().upper()}%"
             q += " AND (upper(carga) LIKE ? OR upper(cliente) LIKE ? OR upper(transporte) LIKE ? OR upper(tractor) LIKE ? OR upper(chofer) LIKE ?)"
             a += [t] * 5
-        return [dict(r) for r in c.execute(q + " ORDER BY fecha_p_iso DESC, base, hora_p, carga LIMIT 5000", a)]
+        filas = [dict(r) for r in c.execute(q + " ORDER BY fecha_p_iso DESC, base, hora_p, carga LIMIT 5000", a)]
+    return [{**f, "custodia_txt": custodia_txt(f)} for f in filas]
 
 
 def volver_del_historico(hids, usuario):
