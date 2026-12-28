@@ -680,6 +680,26 @@ def asignar_transporte(cid, transporte_id, usuario):
     return obtener(cid)
 
 
+def asignar_transporte_lote(ids, transporte_id, usuario):
+    """«🚚 A un transporte» sobre las marcadas: la misma asignación del camioncito, carga por carga. Las que no se pueden cambiar
+    (facturadas, con unidad del disponible) se saltean y se informan; las demás se hacen igual. transporte_id vacío = sin transporte."""
+    if transporte_id and not logica.transporte(transporte_id):
+        raise logica.Error("No existe ese transporte.")
+    n, ya, salteadas = 0, 0, []
+    for i in dict.fromkeys(int(x) for x in ids[:500]):
+        f = None
+        try:
+            f = obtener(i)
+            if (f["transporte_id"] or None) == (transporte_id or None) and (transporte_id or not f["transporte"]):
+                ya += 1                                     # ya era de ese transporte (o la cambió recién su hermana de cross docking)
+                continue
+            asignar_transporte(i, transporte_id, usuario)
+            n += 1
+        except logica.Error as e:
+            salteadas.append({"id": i, "carga": f["carga"] if f else str(i), "motivo": str(e)})
+    return {"n": n, "ya": ya, "salteadas": salteadas}
+
+
 def desde_uso(uso):
     """«Asignar» del panel con la base y el nº de carga de una fila del crono → completa esa fila."""
     if not uso.get("viaje") or not uso.get("destino"):

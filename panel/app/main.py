@@ -818,6 +818,10 @@ async def api_crono_lote(req: Request, accion: str):
             return {"ok": True, "n": crono.borrar(b.get("ids") or [], u["usuario"])}
         if accion == "alias":
             return {"ok": True, **crono.guardar_alias(b.get("texto"), _int(b.get("transporte_id")))}
+        if accion == "transporte":                 # «🚚 A un transporte»: el camioncito de la fila, para todas las marcadas
+            if "transporte_id" not in b:
+                return _err(logica.Error("Elegí el transporte."))
+            return {"ok": True, **crono.asignar_transporte_lote(b.get("ids") or [], _int(b.get("transporte_id")) or None, u["usuario"])}
         if accion == "historico":                  # las despachadas pasan al Histórico (salen del crono)
             return {"ok": True, "n": crono.enviar_historico(b.get("ids") or [], u["usuario"])}
         if accion == "custodia":                   # empresa de custodia para las cargas seleccionadas
