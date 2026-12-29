@@ -67,6 +67,7 @@ panel/          Dockerfile + app/ (FastAPI)
   app/webhooks.py   eventos salientes
   app/auth.py       usuarios y roles (Argon2id)
   app/respaldo.py   backup diario de la base (/data/respaldos, 30 días)
+  app/registro.py   registro de operaciones: una base por año (/data/registro-AAAA.db); el año en curso se respalda comprimido 10 días y los cerrados una vez
 ignorar/        datos sensibles (exportes, notas): fuera de git salvo el LEEME.md
 ```
 

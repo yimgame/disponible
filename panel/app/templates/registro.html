@@ -52,7 +52,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const restar = (iso, d) => { const x = new Date(iso + "T12:00:00"); x.setDate(x.getDate() - d); return x.toISOString().slice(0, 10); };
 const ETIQ = { tipo: "tipo", pallets: "pallets", chofer_dni: "chofer", eta: "ETA", bloqueado: "bloqueo", comentario: "comentario", motivo: "motivo",
   tipo_bloqueo: "tipo", para: "para", rango: "rango", mail: "mail", nota: "nota", patentes: "patentes", anterior: "antes", resultado: "resultado", se_desbloqueo: "se desbloqueó", nuevas: "nuevas", actualizadas: "actualizadas", cargas: "cargas", cliente: "cliente" };
-let FILAS = [], VISTA = [];
+let FILAS = [], VISTA = [], TOTAL = 0;
 const FT = FiltroTabla(document.querySelector("#t-reg thead tr"), [{ campo: "dia", titulo: "Fecha" }, { campo: "quien", titulo: "Quién" },
   { campo: "accion_txt", titulo: "Qué" }, { campo: "transporte", titulo: "Transporte" }, { campo: "patente", titulo: "Unidad" },
   { campo: "carga", titulo: "Carga" }, { campo: "base", titulo: "Base" }, { campo: "det", titulo: "Detalle" }], () => pintar(),
@@ -75,18 +75,18 @@ async function ver() {
   $("estado").textContent = "cargando…";
   const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, transporte_id: $("f-tte").value, accion: $("f-acc").value, texto: $("f-txt").value });
   const r = await fetch(P + "/api/registro?" + q, { credentials: "same-origin" }); const d = await r.json();
-  FILAS = d.filas; pintar();
+  FILAS = d.filas; TOTAL = d.total ?? FILAS.length; pintar();
 }
 function pintar() {
   VISTA = FT.aplicar(FILAS);
   $("t-reg").tBodies[0].innerHTML = VISTA.map((f) => `<tr class="r-${esc(f.accion)}">
-    <td class="nw">${esc(f.cuando.slice(8, 10) + "/" + f.cuando.slice(5, 7) + " " + f.cuando.slice(11, 16))}</td>
+    <td class="nw">${esc(f.cuando.slice(8, 10) + "/" + f.cuando.slice(5, 7) + (f.cuando.slice(0, 4) === HOY.slice(0, 4) ? "" : "/" + f.cuando.slice(2, 4)) + " " + f.cuando.slice(11, 16))}</td>
     <td>${esc(f.quien || "")}<span class="rol">${esc(f.rol_txt)}</span></td><td>${esc(f.accion_txt)}</td><td>${esc(f.transporte || "")}</td>
     <td class="pat">${f.patente ? `<a class="filtro" data-q="${esc(f.patente.split(" ")[0])}">${esc(f.patente)}</a>` : ""}</td>
     <td class="nw">${f.carga ? `<a class="filtro" data-q="${esc(f.carga)}">${esc(f.carga)}</a>` : ""}${f.carga_foto ? ` <button type="button" class="chico" data-foto="${f.id}" title="Ver los datos de la carga (crono) en ese momento">🔎</button>` : ""}</td><td>${esc(f.base || "")}</td>
     <td class="det">${detalle(f.detalle)}</td></tr>`).join("") || '<tr><td colspan="8" class="vacio">No hay operaciones con ese filtro.</td></tr>';
   $("estado").innerHTML = (FT.activos() ? `mostrando <b>${VISTA.length}</b> de ${FILAS.length} <button type="button" onclick="FT.limpiar()">🧹 Quitar filtros</button>` : `${FILAS.length} operación(es)`)
-    + (FILAS.length >= 2000 ? " (se muestran las últimas 2000: afiná el filtro)" : "");
+    + (TOTAL > FILAS.length ? ` <b style="color:var(--warn)">Hay ${TOTAL.toLocaleString("es-AR")} en total: se muestran las últimas ${FILAS.length.toLocaleString("es-AR")}. Achicá las fechas para ver el resto.</b>` : "");
 }
 // tocar una patente o carga: ver toda su historia
 function verCarga(f) {
@@ -96,7 +96,7 @@ function verCarga(f) {
   $("c-datos").innerHTML = cols.map((c) => `<span class="suave">${esc(c.titulo)}</span><b>${esc(x[c.campo])}</b>`).join("") + (x._facturada ? '<span class="suave">Estado</span><b>🟦 facturada</b>' : "");
   $("d-carga").showModal();
 }
-$("t-reg").onclick = (e) => { const fb = e.target.closest("[data-foto]"); if (fb) { verCarga(FILAS.find((x) => String(x.id) === fb.dataset.foto)); return; } const a = e.target.closest("[data-q]"); if (!a) return; $("f-txt").value = a.dataset.q; $("f-acc").value = ""; $("f-tte").value = ""; $("desde").value = restar(HOY, 89); ver(); };
+$("t-reg").onclick = (e) => { const fb = e.target.closest("[data-foto]"); if (fb) { verCarga(FILAS.find((x) => String(x.id) === fb.dataset.foto)); return; } const a = e.target.closest("[data-q]"); if (!a) return; $("f-txt").value = a.dataset.q; $("f-acc").value = ""; $("f-tte").value = ""; $("desde").value = restar(HOY, 364); ver(); };
 // Excel: una fila por operación, con el detalle repartido en columnas (motivo, tipo, pallets, chofer, …)
 $("btn-xlsx").onclick = () => {
   const extra = [...new Set(VISTA.flatMap((f) => Object.keys(f.detalle || {})))];

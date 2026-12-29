@@ -5,19 +5,25 @@ los quites, facturadas, ediciones, borrados e importaciones del crono. Lo ve el 
 Nunca frena la operación: si no se puede anotar, sigue igual.
 """
 import json
+import re
+import sqlite3
 from contextlib import closing
 from datetime import date, timedelta
+from pathlib import Path
 
 from . import db
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS registro (
     id INTEGER PRIMARY KEY AUTOINCREMENT, cuando TEXT NOT NULL, quien TEXT, rol TEXT, accion TEXT NOT NULL,
-    transporte_id INTEGER, transporte TEXT, patente TEXT, carga TEXT, base TEXT, detalle TEXT);
+    transporte_id INTEGER, transporte TEXT, patente TEXT, carga TEXT, base TEXT, detalle TEXT,
+    carga_foto TEXT);                            -- la fila del crono en ese momento (JSON)
 CREATE INDEX IF NOT EXISTS registro_cuando ON registro(cuando);
 CREATE INDEX IF NOT EXISTS registro_patente ON registro(patente);
 CREATE INDEX IF NOT EXISTS registro_carga ON registro(carga);
 """
+
+CAMPOS = ("cuando", "quien", "rol", "accion", "transporte_id", "transporte", "patente", "carga", "base", "detalle", "carga_foto")
 
 ACCIONES = {
     "puso_disponible": "Puso disponible", "saco_disponible": "Sacó del disponible",
@@ -38,11 +44,61 @@ ACCIONES = {
 ROLES = {"analista": "Analista", "jrt": "JRT", "admin": "Administrador", "transporte": "Coordinador del transporte", "agente": "Agente (API)", "sistema": "Sistema"}
 
 
-def iniciar():
-    with closing(db.con()) as c, c:
+def _archivo(anio):
+    return Path(db.DB).parent / f"registro-{anio}.db"
+
+
+def anios():
+    """Los años que tienen archivo, del más nuevo al más viejo."""
+    return sorted((int(m[1]) for f in Path(db.DB).parent.glob("registro-*.db") if (m := re.fullmatch(r"registro-(\d{4})\.db", f.name))), reverse=True)
+
+
+def con(anio=None):
+    """Una base por año (registro-2026.db…): el crono no carga con el historial y un año cerrado se respalda una sola vez."""
+    anio = anio or int(db.hoy()[:4])
+    nuevo = not _archivo(anio).exists()
+    c = sqlite3.connect(_archivo(anio), timeout=15)
+    c.row_factory = sqlite3.Row
+    if nuevo:
+        c.execute("PRAGMA journal_mode=WAL")
         c.executescript(ESQUEMA)
-        if "carga_foto" not in {r["name"] for r in c.execute("PRAGMA table_info(registro)")}:
-            c.execute("ALTER TABLE registro ADD COLUMN carga_foto TEXT")   # la fila del crono en ese momento (JSON)
+    return c
+
+
+def iniciar():
+    with closing(con()):
+        pass
+    _separar()
+
+
+def _separar():
+    """Hasta el 29/12/2026 el registro era una tabla de la base principal: se pasa a los archivos por año. Se puede cortar y volver a correr."""
+    with closing(db.con()) as c:
+        if not c.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='registro'").fetchone():
+            return
+        tiene = {r["name"] for r in c.execute("PRAGMA table_info(registro)")}
+        cols = [k for k in ("id", *CAMPOS) if k in tiene]
+        filas = [tuple(r) for r in c.execute(f"SELECT {', '.join(cols)} FROM registro")]
+    por = {}
+    for f in filas:
+        por.setdefault(int(f[cols.index("cuando")][:4]), []).append(f)
+    for anio, fs in por.items():
+        with closing(con(anio)) as r:
+            clave = lambda: {(x[0], x[1], x[2]) for x in r.execute("SELECT id, cuando, accion FROM registro")}      # noqa: E731
+            de = lambda f: (f[0], f[cols.index("cuando")], f[cols.index("accion")])      # noqa: E731
+            with r:
+                r.executemany(f"INSERT OR IGNORE INTO registro ({', '.join(cols)}) VALUES ({', '.join('?' * len(cols))})", fs)
+                hay = clave()
+                faltan = [f[1:] for f in fs if de(f) not in hay]            # ese número ya lo usó otra operación: entra con uno nuevo
+                r.executemany(f"INSERT INTO registro ({', '.join(cols[1:])}) VALUES ({', '.join('?' * (len(cols) - 1))})", faltan)
+            if len(clave()) < len(fs):
+                print(f"[registro] {anio}: no se copió completo; queda donde estaba", flush=True)
+                return
+    with closing(db.con()) as c:
+        with c:
+            c.execute("DROP TABLE registro")
+        c.execute("VACUUM")
+    print(f"[registro] {len(filas)} operaciones pasadas a {', '.join(_archivo(a).name for a in sorted(por)) or 'su archivo'}", flush=True)
 
 
 def _foto_carga(carga, base):
@@ -72,25 +128,20 @@ def anotar(accion, quien, rol="analista", transporte=None, patente=None, carga=N
     fila = (db.ahora_iso(), quien, rol, accion, tid, tnom, patente, carga, base,
             json.dumps({k: v for k, v in detalle.items() if v not in (None, "")}, ensure_ascii=False) if detalle else None,
             _foto_carga(carga, base))
-    for intento in (1, 2):
-        try:
-            with closing(db.con()) as c, c:
-                c.execute("""INSERT INTO registro (cuando, quien, rol, accion, transporte_id, transporte, patente, carga, base, detalle, carga_foto)
-                             VALUES (?,?,?,?,?,?,?,?,?,?,?)""", fila)
-            return
-        except Exception as e:                   # noqa: BLE001 — el registro nunca frena la operación
-            if intento == 1 and ("no such table" in str(e) or "carga_foto" in str(e)):
-                iniciar()
-                continue
-            print(f"[registro] no se pudo anotar {accion}: {e}", flush=True)
-            return
+    try:
+        with closing(con(int(fila[0][:4]))) as c, c:
+            c.execute(f"INSERT INTO registro ({', '.join(CAMPOS)}) VALUES ({', '.join('?' * len(CAMPOS))})", fila)
+    except Exception as e:                       # noqa: BLE001 — el registro nunca frena la operación
+        print(f"[registro] no se pudo anotar {accion}: {e}", flush=True)
 
 
 def listar(desde=None, hasta=None, transporte_id=None, accion="", texto="", limite=2000):
     hoy = date.fromisoformat(db.hoy())
     d0 = desde or (hoy - timedelta(days=6)).isoformat()
     d1 = hasta or hoy.isoformat()
-    q, a = "SELECT * FROM registro WHERE substr(cuando, 1, 10) BETWEEN ? AND ?", [d0, d1]
+    if d1 < d0:
+        d0, d1 = d1, d0
+    q, a = "FROM registro WHERE cuando >= ? AND cuando < ?", [d0, (date.fromisoformat(d1) + timedelta(days=1)).isoformat()]      # así usa el índice de fecha
     if transporte_id:
         q += " AND transporte_id=?"; a.append(transporte_id)
     if accion:
@@ -99,13 +150,16 @@ def listar(desde=None, hasta=None, transporte_id=None, accion="", texto="", limi
         t = f"%{texto.strip().upper()}%"
         q += " AND (upper(patente) LIKE ? OR upper(carga) LIKE ? OR upper(base) LIKE ? OR upper(quien) LIKE ? OR upper(detalle) LIKE ?)"
         a += [t] * 5
-    q += " ORDER BY cuando DESC, id DESC LIMIT ?"
-    a.append(limite)
-    with closing(db.con()) as c:
-        filas = [dict(r) for r in c.execute(q, a)]
+    filas, total = [], 0
+    for anio in anios():                         # del más nuevo al más viejo, solo los años del rango
+        if int(d0[:4]) <= anio <= int(d1[:4]):
+            with closing(con(anio)) as c:
+                total += c.execute("SELECT COUNT(*) " + q, a).fetchone()[0]
+                if len(filas) < limite:
+                    filas += [{**dict(r), "id": f"{anio}-{r['id']}"} for r in c.execute("SELECT * " + q + " ORDER BY cuando DESC, id DESC LIMIT ?", [*a, limite - len(filas)])]
     for f in filas:
         f["detalle"] = json.loads(f["detalle"]) if f.get("detalle") else {}
         f["carga_foto"] = json.loads(f["carga_foto"]) if f.get("carga_foto") else None
         f["accion_txt"] = ACCIONES.get(f["accion"], f["accion"])
         f["rol_txt"] = ROLES.get(f["rol"], f["rol"] or "")
-    return {"desde": d0, "hasta": d1, "filas": filas}
+    return {"desde": d0, "hasta": d1, "filas": filas, "total": total}
