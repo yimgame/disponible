@@ -3,7 +3,7 @@
 {% block contenido %}
 <header>
   <h1>Análisis de rendimiento</h1>
-  <p class="sub">Cumplimiento de cuota, uso del disponible, bloqueos y sus causas (Ishikawa), facturación e incidencias. <span id="estado"></span></p>
+  <p class="sub">Cumplimiento de cuota, uso del disponible, bloqueos y sus causas (Ishikawa), facturación, incidencias y cargas rechazadas. <span id="estado"></span></p>
 </header>
 
 <section class="card no-imprimir">
@@ -146,14 +146,48 @@
     <tbody id="t-ilista"></tbody></table></div>
 </section>
 
+<section class="card" id="rech">
+  <div class="filtros" style="justify-content:space-between;align-items:center">
+    <h2 style="margin:0">✖ Cargas rechazadas por los transportes</h2>
+    <label for="r-base">Base <select id="r-base"><option value="">Todas</option>{% for b in bases %}<option>{{ b }}</option>{% endfor %}</select></label>
+  </div>
+  <p class="suave">Usa el período y el transporte de arriba, por la fecha en que la rechazaron. El <b>%</b> compara con las cargas subidas al crono en ese período:
+    así se ve quién rechaza mucho para lo que recibe, y no solo quién recibe más.</p>
+  <section class="kpis" aria-label="Rechazos">
+    <div class="kpi"><b id="r-tot">—</b><span>rechazos</span><small id="r-tot-d"></small></div>
+    <div class="kpi"><b id="r-pct">—</b><span>de las cargas</span><small id="r-pct-d"></small></div>
+    <div class="kpi"><b id="r-reu">—</b><span>ya tienen otro transporte</span><small id="r-reu-d"></small></div>
+    <div class="kpi"><b id="r-tte">—</b><span>transportes</span><small id="r-tte-d"></small></div>
+  </section>
+  <div class="grid3" style="margin-top:1rem">
+    <div><h3>Por motivo <small class="sub">· tocá una barra para ver esas</small></h3><div class="graf" id="graf-rmot"><canvas id="g-rmot" aria-label="Rechazos por motivo"></canvas></div></div>
+    <div><h3>Por día</h3><div class="graf"><canvas id="g-rdia" aria-label="Rechazos por día"></canvas></div></div>
+  </div>
+  <div class="grid3" style="margin-top:1rem">
+    <div><h3>Quién rechaza</h3><div class="tabla alto"><table><thead><tr><th>Transporte</th><th class="n">Rechazó</th><th class="n">De</th><th class="n">%</th><th>Motivo principal</th></tr></thead><tbody id="t-rtte"></tbody></table></div></div>
+    <div><h3>Clientes más rechazados</h3><div class="tabla alto"><table><thead><tr><th>Cliente</th><th class="n">Rechazos</th><th class="n">De</th><th class="n">%</th><th>Motivo principal</th></tr></thead><tbody id="t-rcli"></tbody></table></div></div>
+    <div><h3>Localidades más rechazadas</h3><div class="tabla alto"><table><thead><tr><th>Localidad</th><th class="n">Rechazos</th><th class="n">De</th><th class="n">%</th><th>Motivo principal</th></tr></thead><tbody id="t-rloc"></tbody></table></div></div>
+  </div>
+  <div class="filtros" style="margin-top:1rem;align-items:end">
+    <h3 style="margin:0;flex:1">Detalle <span class="sub" id="r-filtro"></span></h3>
+    <label for="r-txt">Buscar <input id="r-txt" type="search" size="24" placeholder="carga, cliente, motivo…"></label>
+    <button type="button" id="r-limpiar" hidden>🧹 Quitar filtro</button>
+    <button type="button" id="r-csv">⬇ Bajar rechazos (CSV)</button>
+  </div>
+  <div class="tabla" style="max-height:60vh;overflow:auto"><table>
+    <thead><tr><th>Cuándo</th><th>Carga</th><th>Base</th><th>Rechazó</th><th>Motivo</th><th>Cliente</th><th>Carga el</th><th>Quedó</th></tr></thead>
+    <tbody id="t-rlista"></tbody></table></div>
+</section>
+
 <style>
 .graf { position: relative; height: 280px; }
 #fact .grid2 > div { min-width: 0; }
 .grid3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 22rem), 1fr)); gap: 1rem; }
 .kpi small { color: var(--muted); font-size: .75rem; }
-#inc h3 { margin: 0 0 .4rem; font-size: .95rem; } #inc tr.clic { cursor: pointer; } #inc tr.clic:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
-#inc .kpi small { display: block; }
-#inc [hidden] { display: none !important; }
+.alto { max-height: 21rem; overflow: auto; }
+:is(#inc, #rech) h3 { margin: 0 0 .4rem; font-size: .95rem; } :is(#inc, #rech) tr.clic { cursor: pointer; } :is(#inc, #rech) tr.clic:hover td { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+:is(#inc, #rech) .kpi small { display: block; }
+:is(#inc, #rech) [hidden] { display: none !important; }
 #ishikawa { width: 100%; min-width: 760px; height: auto; display: block; }
 #ishikawa .espina { stroke: var(--muted); stroke-width: 2; fill: none; }
 #ishikawa .hueso { stroke: var(--line); stroke-width: 2; }
@@ -321,9 +355,56 @@ $("i-csv").onclick = () => {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
 };
 
+// ------------------------------------------------------------------ ✖ cargas rechazadas
+let rech = null, rechFiltro = null;
+async function verRech() {
+  try {
+    const q = new URLSearchParams({ desde: $("desde").value, hasta: $("hasta").value, transporte: $("f-tte").value, base: $("r-base").value });
+    const r = await fetch(`${P}/api/analisis/rechazos?${q}`, { credentials: "same-origin" }), d = await r.json();
+    if (!r.ok || d.ok === false) throw new Error(d.error || "Error " + r.status);
+    rech = d; rechFiltro = null; pintarRech();
+  } catch (e) { $("r-tot-d").textContent = "No se pudo calcular (" + e.message + ")"; }
+}
+function pintarRech() {
+  if (!rech) return;
+  const c = colores(), k = rech.kpis, may = rech.por_transporte[0];
+  $("r-tot").textContent = k.total; $("r-tot-d").textContent = !k.total ? "ninguno en el período 🎉" : k.varias ? `${k.varias} ${k.varias === 1 ? "carga rechazada" : "cargas rechazadas"} más de una vez` : `en ${k.cargas} ${k.cargas === 1 ? "carga" : "cargas"}`;
+  $("r-pct").textContent = k.pct + "%"; $("r-pct-d").textContent = `${k.cargas} de ${k.de} con transporte`;
+  $("r-reu").textContent = k.reubicadas; $("r-reu-d").textContent = k.pendientes ? `⚠ ${k.pendientes} todavía sin transporte` : "";
+  $("r-tte").textContent = k.transportes; $("r-tte-d").textContent = may ? `más veces: ${may.nombre} (${may.n})` : "";
+  const mo = rech.por_motivo; $("graf-rmot").style.height = Math.max(180, mo.length * 34 + 50) + "px";
+  grafico("g-rmot", { type: "bar", data: { labels: mo.map((x) => x.nombre), datasets: [{ label: "Rechazos", data: mo.map((x) => x.n), backgroundColor: c.cargadas, maxBarThickness: 26, borderRadius: 4, borderSkipped: "start" }] },
+    options: base(c, { indexAxis: "y", plugins: { legend: { display: false }, tooltip: { padding: 10, callbacks: { label: (t) => ` ${t.parsed.x} · ${pctDe(t.parsed.x, k.total)}`, footer: (t) => "Sobre todo: " + mo[t[0].dataIndex].transporte } } },
+      scales: { x: { beginAtZero: true, ticks: { color: c.muted, precision: 0 }, grid: { color: c.line }, border: { display: false } }, y: { ticks: { color: c.fg }, grid: { display: false }, border: { color: c.line } } },
+      onClick: (_e, el) => { if (el.length) filtrarRech("motivo", mo[el[0].index].nombre); } }) });
+  grafico("g-rdia", { type: "bar", data: { labels: rech.por_dia.map((x) => dmy(x.fecha).slice(0, 5)), datasets: [{ label: "Rechazos", data: rech.por_dia.map((x) => x.n), backgroundColor: c.asignadas, maxBarThickness: 42, borderRadius: 4, borderSkipped: "start" }] },
+    options: base(c, { plugins: { legend: { display: false }, tooltip: { padding: 10 } }, scales: { x: { ticks: { color: c.muted }, grid: { display: false }, border: { color: c.line } }, y: { beginAtZero: true, ticks: { color: c.muted, precision: 0 }, grid: { color: c.line }, border: { display: false } } } }) });
+  const tabla = (id, campo, xs) => { $(id).innerHTML = xs.map((x) => `<tr class="clic" data-campo="${campo}" data-valor="${esc(x.nombre)}" title="Ver solo estas"><td>${esc(x.nombre)}</td><td class="n"><b>${x.n}</b></td><td class="n">${x.de ?? "—"}</td><td class="n">${x.pct == null ? "—" : x.pct + "%"}</td><td>${esc(x.principal)}</td></tr>`).join("") || '<tr><td colspan="5" class="vacio">Sin rechazos.</td></tr>'; };
+  tabla("t-rtte", "transporte", rech.por_transporte); tabla("t-rcli", "clientes", rech.por_cliente); tabla("t-rloc", "localidades", rech.por_localidad);
+  pintarListaRech();
+}
+function listaRech() {
+  const t = $("r-txt").value.trim().toLowerCase(), f = rechFiltro;
+  return rech.lista.filter((x) => (!f || (Array.isArray(x[f.campo]) ? (x[f.campo].length ? x[f.campo] : ["(sin dato)"]).includes(f.valor) : x[f.campo] === f.valor)) && (!t || [x.carga, x.base, x.transporte, x.detalle, x.cliente, x.quedo].join(" ").toLowerCase().includes(t)));
+}
+const quedoEn = (x) => x.quedo === null ? "borrada" : x.quedo || "sin transporte";
+function pintarListaRech() {
+  const xs = listaRech(); $("r-filtro").textContent = rechFiltro ? `· ${rechFiltro.valor} (${xs.length})` : `(${xs.length})`; $("r-limpiar").hidden = !rechFiltro;
+  $("t-rlista").innerHTML = xs.map((x) => `<tr><td class="nw">${dmy(x.creado.slice(0, 10))} ${x.creado.slice(11, 16)}</td><td class="nw"><b>${esc(x.carga)}</b></td><td>${esc(x.base)}</td><td>${esc(x.transporte)}</td><td>${esc(x.detalle)}</td>
+    <td style="min-width:16rem">${esc(x.cliente)}</td><td class="nw">${esc(x.turno)}</td><td>${x.quedo ? esc(x.quedo) : `<span class="chip ${x.quedo === null ? "" : "warn"}">${quedoEn(x)}</span>`}</td></tr>`).join("") || '<tr><td colspan="8" class="vacio">Ningún rechazo con ese filtro.</td></tr>';
+}
+function filtrarRech(campo, valor) { rechFiltro = { campo, valor }; pintarListaRech(); $("t-rlista").closest(".tabla").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+$("rech").addEventListener("click", (e) => { const tr = e.target.closest("tr.clic"); if (tr) filtrarRech(tr.dataset.campo, tr.dataset.valor); });
+$("r-limpiar").onclick = () => { rechFiltro = null; pintarListaRech(); }; $("r-txt").oninput = () => rech && pintarListaRech(); $("r-base").onchange = verRech;
+$("r-csv").onclick = () => {
+  if (!rech) return; const q = (v) => { v = String(v ?? ""); return `"${(/^[=+@-]/.test(v) ? "'" + v : v).replace(/"/g, '""')}"`; };
+  const csv = "\ufeff" + [["Cuándo", "Carga", "Base", "Rechazó", "Motivo", "Detalle", "Cliente", "Carga el", "Quedó"].map(q).join(";"), ...listaRech().map((x) => [x.creado.slice(0, 16).replace("T", " "), x.carga, x.base, x.transporte, x.motivo, x.detalle, x.cliente, x.turno, quedoEn(x)].map(q).join(";"))].join("\r\n");
+  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8" })); a.download = `rechazos-${$("desde").value}-a-${$("hasta").value}.csv`; document.body.appendChild(a); a.click(); setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+};
+
 async function ver() {
   $("i-desde").value = $("desde").value; $("i-hasta").value = $("hasta").value;     // el de incidencias sigue al de arriba
-  verFact(); verInc();
+  verFact(); verInc(); verRech();
   $("estado").textContent = "Calculando…";
   try {
     const r = await fetch(`${P}/api/analisis?${params()}`, { credentials: "same-origin" });
@@ -439,8 +520,8 @@ $("btn-ver").onclick = ver; $("f-tte").onchange = ver;
 $("btn-csv").onclick = () => { location.href = `${P}/analisis.csv?${params()}`; };
 $("btn-imp").onclick = () => window.print();
 $("det-cerrar").onclick = () => ($("detalle").hidden = true);
-matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (datos) pintar(); pintarFact(); pintarInc(); });
-addEventListener("tema", () => { if (datos) pintar(); pintarFact(); pintarInc(); });
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => { if (datos) pintar(); pintarFact(); pintarInc(); pintarRech(); });
+addEventListener("tema", () => { if (datos) pintar(); pintarFact(); pintarInc(); pintarRech(); });
 $("f-base").onchange = verFact;
 const h = fechaAR(); $("desde").value = sumarDias(h, -29); $("hasta").value = h; ver();
 </script>

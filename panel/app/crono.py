@@ -110,6 +110,9 @@ def iniciar():
         # objetivo diario de bultos (estimación de facturación) por base y día (2026-12-09)
         c.execute("""CREATE TABLE IF NOT EXISTS objetivos (base TEXT NOT NULL COLLATE NOCASE, fecha TEXT NOT NULL, bultos INTEGER NOT NULL,
                      por TEXT, actualizado TEXT, PRIMARY KEY (base, fecha))""")
+        if "cliente" not in {r["name"] for r in c.execute("PRAGMA table_info(crono_rechazos)")}:      # para el análisis, aunque después borren la carga
+            c.execute("ALTER TABLE crono_rechazos ADD COLUMN cliente TEXT")
+            c.execute("UPDATE crono_rechazos SET cliente = (SELECT cliente FROM crono WHERE crono.id = crono_rechazos.crono_id)")
 
 
 # ------------------------------------------------------------------ pegar / importar
@@ -693,8 +696,9 @@ def rechazar(cid, transporte_id, transporte, motivo, usuario):
         raise logica.Error("La carga tiene una unidad tuya asignada: primero liberala con «Editar» y después rechazala.")
     asignar_transporte(cid, None, usuario, anotar=False)
     with closing(db.con()) as c, c:
-        c.executemany("INSERT INTO crono_rechazos (crono_id, carga, base, transporte_id, transporte, motivo, creado) VALUES (?,?,?,?,?,?,?)",
-                      [(x["id"], x["carga"], x["base"], transporte_id, transporte, motivo, db.ahora_iso()) for x in juntas])
+        ahora = db.ahora_iso()
+        c.executemany("INSERT INTO crono_rechazos (crono_id, carga, base, transporte_id, transporte, motivo, creado, cliente) VALUES (?,?,?,?,?,?,?,?)",
+                      [(x["id"], x["carga"], x["base"], transporte_id, transporte, motivo, ahora, x["cliente"]) for x in juntas])
     registro.anotar("rechazo_carga_transporte", usuario, "transporte", (transporte_id, transporte), carga=f["carga"], base=f["base"], motivo=motivo,
                     cross=", ".join(x["base"] for x in juntas[1:]) or None)
 

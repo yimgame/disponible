@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from pathlib import Path
 
-from . import auth, choferes, crono, custodias, db, difusiones, flota, seguridad, gcg_api, incidencias, mensajes, liberaciones, logica, mail, registro, respaldo, secretos, webhooks
+from . import auth, choferes, crono, custodias, db, difusiones, flota, seguridad, gcg_api, incidencias, mensajes, liberaciones, logica, mail, rechazos, registro, respaldo, secretos, webhooks
 
 BASE = Path(__file__).resolve().parent
 PREFIJO = "/panel"
@@ -760,6 +760,13 @@ def api_registro(req: Request, desde: str = "", hasta: str = "", transporte_id: 
     _requiere(req)
     return registro.listar(_fecha(desde) if desde else None, _fecha(hasta) if hasta else None, _int(transporte_id) or None,
                            accion, texto)
+
+
+@app.get(PREFIJO + "/api/analisis/rechazos")
+def api_analisis_rechazos(req: Request, desde: str = "", hasta: str = "", transporte: str = "", base: str = ""):
+    _requiere(req)
+    d, h = _rango(desde, hasta)
+    return rechazos.analisis(d, h, _int(transporte), base or None)
 
 
 @app.get(PREFIJO + "/api/crono/{cid}/incidencias")
