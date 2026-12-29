@@ -96,6 +96,12 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
   .cr .bots { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; margin-top: .2rem; }
   .cr .bots .accion { padding: .55rem .3rem; text-align: center; }
   .accion.wa { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
+  .ch-ops { display: grid; gap: .3rem; margin-top: .35rem; border: 1px solid var(--accent); border-radius: 10px; padding: .35rem; background: var(--bg); }
+  .ch-ops button { text-align: left; font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: .55rem .7rem; cursor: pointer; }
+  .ch-ops button span, .ch-ops small { color: var(--muted); font-size: .85rem; } .ch-ops button:focus, .ch-ops button:hover { border-color: var(--accent); outline: none; }
+  .ch-es { margin: .3rem 0 0; font-weight: 700; color: var(--accent); }
+  .ch-alta { border: 1px solid var(--line); border-radius: 10px; padding: .6rem .7rem; margin: .5rem 0; } .ch-alta summary { cursor: pointer; font-weight: 700; } .ch-alta label { display: block; margin: .6rem 0; }
+  .ch-alta textarea, #ch-buscar { width: 100%; box-sizing: border-box; font: inherit; padding: .6rem; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); } #ch-buscar { margin-bottom: .5rem; }
   .accion.rech { color: var(--bad); }
   #rz-ops { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
   #rz-err { color: var(--bad); font-weight: 700; margin: .4rem 0 0; }
@@ -194,8 +200,13 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
 
   <section class="card" id="choferes">
     <h2>Tus choferes</h2>
-    <p class="vacio" id="ch-sub">La lista se arma sola con los choferes que vas informando en el disponible. Cargales el celular
-      (código de área + número, sin 0 ni 15) y en el crono podés mandarle a cada uno su carga por WhatsApp.</p>
+    <p class="vacio" id="ch-sub">Al informar una unidad los podés buscar por nombre. Con el celular cargado (código de área + número, sin 0 ni 15),
+      en el crono le mandás a cada uno su carga por WhatsApp.</p>
+    <details class="ch-alta"><summary>➕ Agregar choferes</summary>
+      <label for="ch-texto">Uno por renglón: DNI, nombre y celular <span class="hint">podés copiar las columnas de un Excel y pegarlas; el orden no importa</span>
+        <textarea id="ch-texto" rows="5" placeholder="30123456 CARRIZO JUAN 1123456789"></textarea></label>
+      <button type="button" class="accion pri" id="ch-agregar">Agregar a mi lista</button></details>
+    <input type="search" id="ch-buscar" placeholder="Buscar por nombre o DNI" aria-label="Buscar chofer" hidden>
     <div id="ch-lista"></div>
   </section>
 
@@ -250,10 +261,10 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
     <label for="patente3" id="w-p3" hidden><span id="l-p3">Unidad 3 · Semi</span>
       <input id="patente3" class="pat-in" type="text" list="mis-remolques" autocomplete="off" placeholder="AD789GH" maxlength="10">
     </label>
-    <label for="chofer">DNI del chofer (opcional) <span class="hint">se controla con la unidad</span>
-      <input id="chofer" type="tel" inputmode="numeric" maxlength="12" placeholder="ej. 30123456" autocomplete="off" list="mis-choferes">
+    <label for="chofer">Chofer (opcional) <span class="hint">escribí el nombre o el DNI; se controla con la unidad</span>
+      <input id="chofer" class="busca-ch" type="text" maxlength="40" placeholder="ej. carrizo o 30123456" autocomplete="off" autocapitalize="none" spellcheck="false">
     </label>
-    <datalist id="mis-unidades"></datalist><datalist id="mis-remolques"></datalist><datalist id="mis-choferes"></datalist>
+    <datalist id="mis-unidades"></datalist><datalist id="mis-remolques"></datalist>
     <p id="autollenado" class="hint" hidden></p>
     <div id="alertas" hidden></div>
     <div id="gcg-form" hidden></div>
@@ -297,12 +308,12 @@ const API = '/panel/publico/t/' + encodeURIComponent(T);
 let unidades = {}, recientes = {}, tipo = '';
 // Autocompletar: al poner la patente de la unidad 1 se completa con la última carga de ese equipo.
 // No pisa lo que el transportista ya escribió a mano (tocados).
-const tocados = new Set(); let autoDe = '';
+const tocados = new Set(); let autoDe = '', MIS_CH = [];
 function autocompletar(p) {
   const r = recientes[p];
   if (p === autoDe) return false;
   if (!r) {                                        // cambió a una patente sin historial: saca lo completado del equipo anterior
-    if (autoDe) { ['patente2', 'patente3', 'pallets', 'chofer'].forEach(id => { if (!tocados.has(id)) $(id).value = ''; });
+    if (autoDe) { ['patente2', 'patente3', 'pallets', 'chofer'].forEach(id => { if (!tocados.has(id)) $(id).value = ''; }); quienEs($('chofer'));
                   if (!tocados.has('tipo')) setTipo(''); autoDe = ''; $('autollenado').hidden = true; }
     return false;
   }
@@ -312,11 +323,11 @@ function autocompletar(p) {
   if (!tocados.has('patente3')) $('patente3').value = r.patente3 || '';
   if (!tocados.has('tipo') && r.tipo) setTipo(r.tipo);
   if (!tocados.has('pallets') && r.pallets) $('pallets').value = r.pallets;
-  if (!tocados.has('chofer')) $('chofer').value = r.chofer_dni || '';
+  if (!tocados.has('chofer')) { $('chofer').value = r.chofer_dni || ''; quienEs($('chofer')); }
   const n = $('autollenado');
   n.innerHTML = `↺ Completado con la última carga de ${esc(p)} (${r.fecha.split('-').reverse().join('/')}). Revisá y cambiá lo que haga falta. <button type="button" class="link" id="b-limpiar-auto">Borrar lo completado</button>`;
   n.hidden = false;
-  $('b-limpiar-auto').onclick = () => { ['patente2', 'patente3', 'pallets', 'chofer'].forEach(id => { if (!tocados.has(id)) $(id).value = ''; });
+  $('b-limpiar-auto').onclick = () => { ['patente2', 'patente3', 'pallets', 'chofer'].forEach(id => { if (!tocados.has(id)) $(id).value = ''; }); quienEs($('chofer'));
     if (!tocados.has('tipo')) setTipo(''); n.hidden = true; revisar(); };
   return true;
 }
@@ -378,7 +389,7 @@ function pintar(d) {
   const rem = new Set(Object.values(recientes).flatMap(r => [r.patente2, r.patente3]).filter(p => p && !esMotriz(p)));
   Object.values(unidades).forEach(u => { if (esRemolque(u.patente)) rem.add(u.patente); });
   $('mis-remolques').innerHTML = [...rem].map(p => `<option value="${esc(p)}">${unidades[p] ? esc(ficha(unidades[p])) : ''}</option>`).join('');
-  $('mis-choferes').innerHTML = (d.choferes || []).map(c => `<option value="${esc(c.dni)}">${esc(c.nombre || '')}</option>`).join('');
+  MIS_CH = d.choferes || []; document.querySelectorAll('.busca-ch').forEach(quienEs);
   const disp = d.filas.filter(f => f.estado === 'disponible'), usadas = d.filas.filter(f => f.estado === 'usada');
   const sum = (arr, t) => arr.filter(f => f.tipo === t);
   const pl = arr => arr.reduce((a, f) => a + (Number(f.pallets) || 0), 0);
@@ -423,7 +434,7 @@ let tAlert;
 function revisar() {
   clearTimeout(tAlert);
   tAlert = setTimeout(async () => {
-    const ps = patentesForm(), dni = $('chofer').value.replace(/\D/g, '');
+    const ps = patentesForm(), dni = dniDe($('chofer')) || '';
     const validas = ps.filter(p => /^(?=.*[A-Z])(?=.*\d)[A-Z0-9]{5,8}$/.test(p));
     if (!validas.length) { mostrarAlertas([]); $('gcg-form').hidden = true; return; }
     try { const q = new URLSearchParams({ patente: ps[0] || '', patente2: ps[1] || '', patente3: ps[2] || '', dni, config: $('config').value });
@@ -456,7 +467,7 @@ async function enviar(accion, item) {
         (pend ? `<p class="hint">Actualizalo en GCG y después tocá «🔄 volver a consultar» en la unidad, abajo. ${bloq ? 'Mientras tanto la unidad figura bloqueada.' : ''}</p>` : '');
       caja.hidden = false; caja.scrollIntoView({ behavior: 'smooth', block: 'start' });
     } else { caja.hidden = true; }
-    ['patente', 'patente2', 'patente3', 'pallets', 'comentario', 'chofer'].forEach(id => ($(id).value = '')); mostrarAlertas([]); setTipo(''); pintar(d);
+    ['patente', 'patente2', 'patente3', 'pallets', 'comentario', 'chofer'].forEach(id => ($(id).value = '')); quienEs($('chofer')); mostrarAlertas([]); setTipo(''); pintar(d);
     tocados.clear(); autoDe = ''; $('autollenado').hidden = true;
   } catch (e) { aviso(e.message, false); } finally { btns.forEach(b => b.disabled = false); }
 }
@@ -470,7 +481,8 @@ function leerForm(accion) {
   if ($('config').value === 'chasis_solo' && !(pallets >= 8 && pallets <= 16)) { aviso('Un chasis / balancín solo lleva de 8 a 16 pallets', false); return null; }
   if (!tipo) { aviso('Elegí si es Refrigerado o Seco', false); return null; }
   if (!(pallets >= 1 && pallets <= 40)) { aviso('Poné la cantidad de pallets (1 a 40)', false); return null; }
-  const dni = $('chofer').value.replace(/\D/g, '');
+  const dni = dniDe($('chofer'));
+  if (dni === null) { aviso('Elegí el chofer de la lista, o poné su DNI', false); $('chofer').focus(); return null; }
   if (dni && !/^\d{6,12}$/.test(dni)) { aviso('Revisá el DNI del chofer', false); return null; }
   return { patente, patente2: ps[1] || '', patente3: ps[2] || '', configuracion: $('config').value, tipo, pallets, eta: $('eta').value, chofer_dni: dni };
 }
@@ -739,7 +751,42 @@ $('ed-ok').onclick = async () => {
   } catch (er) { aviso(er.message, false); $('ed-ok').disabled = false; }
 };
 
+// ---------------------------------------------------------------- buscar el chofer por nombre o DNI
+const llano = (s) => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+/** El DNI elegido; '' si está vacío; null si escribió un nombre y no eligió a nadie */
+function dniDe(i) { const v = i.value.trim(); if (!v) return ''; return /[a-zà-ÿ]/i.test(v) ? null : v.replace(/\D/g, ''); }
+const cajaDe = (i) => { let c = i.parentElement.querySelector('.ch-caja'); if (!c) { c = document.createElement('div'); c.className = 'ch-caja'; i.after(c); } return c; };
+/** Debajo del campo: de quién es ese DNI */
+function quienEs(i) { const d = dniDe(i), c = d && MIS_CH.find((x) => x.dni === d); cajaDe(i).innerHTML = c && c.nombre ? `<p class="ch-es">👤 ${esc(c.nombre)}</p>` : ''; }
+function buscarCh(i) {
+  const q = i.value.trim(), letras = /[a-zà-ÿ]/i.test(q), caja = cajaDe(i), d = q.replace(/\D/g, '');
+  if (!letras && MIS_CH.some((x) => x.dni === d)) return quienEs(i);
+  if (letras ? q.length < 2 : d.length < 3) { caja.innerHTML = ''; return; }
+  const pal = llano(q).split(/[\s,]+/).filter(Boolean), l = MIS_CH.filter((x) => letras ? pal.every((p) => llano(x.nombre).split(/[\s,]+/).some((w) => w.startsWith(p))) || llano(x.nombre).includes(llano(q)) : x.dni.startsWith(d));
+  caja.innerHTML = l.length ? `<div class="ch-ops" role="listbox" aria-label="Tus choferes">${l.slice(0, 8).map((x) => `<button type="button" role="option" data-ch="${esc(x.dni)}"><b>${esc(x.nombre || 'Sin nombre')}</b> <span>DNI ${esc(x.dni)}</span></button>`).join('')}${l.length > 8 ? `<small>Hay ${l.length - 8} más: seguí escribiendo</small>` : ''}</div>`
+    : letras ? '<p class="hint">No está en tu lista. Poné su DNI, o cargalo en la pestaña Choferes.</p>' : '';
+}
+function elegirCh(i, dni) { i.value = dni; quienEs(i); i.dispatchEvent(new Event('elegido', { bubbles: true })); if (i.id === 'chofer') { tocados.add('chofer'); revisar(); } }
+document.addEventListener('input', (e) => { if (e.target.matches('.busca-ch')) buscarCh(e.target); });
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-ch]'); if (b) { e.preventDefault(); elegirCh(b.closest('label').querySelector('.busca-ch'), b.dataset.ch); } });
+document.addEventListener('keydown', (e) => {                     // con teclado: flecha para bajar a la lista, Enter elige si hay uno solo
+  const i = e.target.closest?.('.busca-ch'), o = e.target.closest?.('[data-ch]');
+  if (i) { const bs = [...cajaDe(i).querySelectorAll('[data-ch]')]; if (e.key === 'ArrowDown' && bs[0]) { e.preventDefault(); bs[0].focus(); } if (e.key === 'Enter' && bs.length === 1) { e.preventDefault(); elegirCh(i, bs[0].dataset.ch); } }
+  if (o && ['ArrowDown', 'ArrowUp'].includes(e.key)) { e.preventDefault(); (e.key === 'ArrowDown' ? o.nextElementSibling : o.previousElementSibling || o.closest('label').querySelector('.busca-ch'))?.focus?.(); }
+});
+
 // ---------------------------------------------------------------- pestaña Choferes
+$('ch-agregar').onclick = async () => {
+  const b = $('ch-agregar'); b.disabled = true;
+  try {
+    const r = await fetch(API + '/choferes-lista', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ texto: $('ch-texto').value }) }), d = await r.json();
+    if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo');
+    $('ch-texto').value = d.no_leidos.join('\n'); aviso(`✔ ${d.nuevos} nuevos${d.actualizados ? `, ${d.actualizados} ya estaban` : ''}${d.mal ? `. ${d.mal} sin DNI o sin nombre: quedaron en el recuadro para corregir` : ''}`, !d.mal);
+    pintarChoferes(d.choferes); cargar();
+  } catch (e) { aviso(e.message, false); }
+  b.disabled = false;
+};
+$('ch-buscar').addEventListener('input', () => pintarChoferes(LISTA_CH));
 async function cargarChoferes() {
   $('ch-lista').innerHTML = '<p class="vacio">Consultando tus choferes en GCG…</p>';
   try {
@@ -748,20 +795,30 @@ async function cargarChoferes() {
     pintarChoferes(d.choferes);
   } catch (e) { $('ch-lista').innerHTML = `<p class="vacio">${esc(e.message)}</p>`; }
 }
-function pintarChoferes(lista) {
+let LISTA_CH = [];
+function pintarChoferes(todos) {
+  LISTA_CH = todos; $('ch-buscar').hidden = todos.length < 6;
+  const q = llano($('ch-buscar').value).split(/\s+/).filter(Boolean), lista = todos.filter((c) => q.every((p) => llano(c.nombre + ' ' + c.dni).includes(p)));
+  if (todos.length && !lista.length) { $('ch-lista').innerHTML = '<p class="vacio">Ninguno coincide.</p>'; return; }
   $('ch-lista').style.display = 'grid'; $('ch-lista').style.gap = '.5rem';
   $('ch-lista').innerHTML = lista.length ? lista.map(c => {
     const g = c.gcg || {}, pend = g.pendientes || [];
     return `<div class="ch ${c.bloqueado ? 'rojo' : esc(g.color || 'sin_dato')}">
-      <div class="t"><b>👤 ${esc(c.nombre || 'Sin nombre')}</b><span class="hint">DNI ${esc(c.dni)} · último ${dmy(c.ultima)}</span></div>
+      <div class="t"><b>👤 ${esc(c.nombre || 'Sin nombre')}</b><span class="hint">DNI ${esc(c.dni)} · ${c.ultima ? "último " + dmy(c.ultima) : "todavía no lo usaste"}</span></div>
       ${c.bloqueado ? `<p class="bloq">⛔ Bloqueado${c.bloqueos.length ? ': ' + c.bloqueos.map(esc).join(' · ') : ' (documentación crítica en GCG)'}</p>` : ''}
       ${g.color ? gcgBloque('GCG', g, true) : ''}
       <div class="cel"><input type="tel" inputmode="numeric" placeholder="Celular: ej. 1123456789" value="${esc(c.celular)}" data-cel="${esc(c.dni)}" aria-label="Celular de ${esc(c.nombre || c.dni)}">
-        <button type="button" class="accion" data-guardar-cel="${esc(c.dni)}">Guardar</button></div>
+        <button type="button" class="accion" data-guardar-cel="${esc(c.dni)}">Guardar</button>${c.ultima ? '' : `<button type="button" class="accion rech" data-sacar-ch="${esc(c.dni)}" title="Sacarlo de la lista" aria-label="Sacar a ${esc(c.nombre)}">✖</button>`}</div>
     </div>`; }).join('')
-    : '<p class="vacio">Todavía no informaste choferes. Cuando pongas una unidad disponible con el DNI del chofer, aparece acá.</p>';
+    : '<p class="vacio">Todavía no informaste choferes. Pegá tu lista arriba, o aparecen solos cuando pongas una unidad con su DNI.</p>';
 }
 $('ch-lista').addEventListener('click', async (e) => {
+  const sa = e.target.closest('[data-sacar-ch]');
+  if (sa) {
+    if (!confirm('¿Sacar este chofer de tu lista?')) return;
+    try { const r = await fetch(API + '/choferes-lista', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ sacar: sa.dataset.sacarCh }) }), d = await r.json(); if (!r.ok || !d.ok) throw new Error(d.error || 'No se pudo'); pintarChoferes(d.choferes); cargar(); } catch (er) { aviso(er.message, false); }
+    return;
+  }
   const b = e.target.closest('[data-guardar-cel]'); if (!b) return;
   const inp = document.querySelector(`[data-cel="${b.dataset.guardarCel}"]`);
   b.disabled = true;
@@ -813,7 +870,7 @@ function pintarDif() {
   const formCupo = f => `<form data-dif-form="${f.id}" data-cupo="1">
       <div class="dos"><label>Unidad 1 · Tractor / chasis<input name="patente" class="pat-in" list="mis-unidades" maxlength="10" placeholder="AB123CD" required></label>
       <label>Unidad 2 · Semi <span class="hint">opcional</span><input name="patente2" class="pat-in" list="mis-remolques" maxlength="10" placeholder="AC456EF"></label></div>
-      <label>DNI del chofer <span class="hint">opcional</span><input name="dni" type="tel" inputmode="numeric" maxlength="12" list="mis-choferes"></label>
+      <label>Chofer <span class="hint">opcional · nombre o DNI</span><input name="dni" class="busca-ch" type="text" maxlength="40" autocomplete="off" autocapitalize="none" spellcheck="false" placeholder="ej. carrizo o 30123456"></label>
       <label>Comentario <span class="hint">opcional</span><textarea name="texto" rows="2" maxlength="500"></textarea></label>
       <p class="hint" style="margin:0">Se controla como en el disponible (que sea tuya y sin bloqueo). Es <b>extra</b>: no cuenta para tu cuota del día.</p>
       <div class="bots2"><button type="submit" class="accion pri">🚛 Poner unidad</button><button type="button" class="accion" data-dif-cancelar>Cancelar</button></div></form>`;
@@ -862,9 +919,10 @@ $('dif-lista').addEventListener('click', async (e) => {
 });
 $('dif-lista').addEventListener('submit', async (e) => {
   e.preventDefault(); const f = e.target, id = f.dataset.difForm, btn = f.querySelector('[type=submit]');
+  if (f.dni && dniDe(f.dni) === null) { aviso('Elegí el chofer de la lista, o poné su DNI', false); f.dni.focus(); return; }
   btn.disabled = true;
   try {
-    const r = await postDif(id, f.dataset.cupo ? { patente: f.patente.value, patente2: f.patente2.value, dni: f.dni.value, texto: f.texto.value }
+    const r = await postDif(id, f.dataset.cupo ? { patente: f.patente.value, patente2: f.patente2.value, dni: dniDe(f.dni), texto: f.texto.value }
                                                : { patente: f.patente.value, texto: f.texto.value });
     DIF_ABIERTO = null;
     aviso(f.dataset.cupo ? (r.completo ? `✔ Unidad puesta: ¡completaste el cupo (${r.cupo})!` : `✔ Unidad puesta (${r.ocupadas} de ${r.cupo})`) : '✔ Respuesta enviada al analista', true);

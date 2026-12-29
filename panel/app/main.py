@@ -1488,7 +1488,7 @@ def _mio(t):
     return {"ok": True, "transporte": t["nombre"], "tipo": t.get("tipo") or "transporte", "fecha": e["fecha"], "cuota": t["cuota_dia"],
             "estado": e["transportes"][0] if e["transportes"] else None, "filas": e["filas"], "unidades": unis,
             "extra_difusiones": difusiones.extra_de(t["id"]),
-            **logica.recientes(t["id"])}
+            **(rec := logica.recientes(t["id"])), "choferes": choferes.para_elegir(t["id"], rec["choferes"])}
 
 
 @app.get(PREFIJO + "/publico/t/{token}")
@@ -1631,6 +1631,20 @@ def publico_crono(token: str):
 def publico_choferes(token: str):
     t = _transporte_token(token)
     return {"ok": True, "choferes": choferes.listar(t)}
+
+
+@app.post(PREFIJO + "/publico/t/{token}/choferes-lista")
+async def publico_choferes_lista(token: str, req: Request):
+    """Pega su lista (DNI, nombre, celular) para poder buscarlos por nombre; o saca uno que nunca usó."""
+    t = _transporte_token(token)
+    try:
+        b = await req.json()
+        r = {} if b.get("sacar") else choferes.agregar(t, b.get("texto"))
+        if b.get("sacar"):
+            choferes.sacar(t, b["sacar"])
+    except logica.Error as e:
+        return _err(e)
+    return {"ok": True, **r, "choferes": choferes.listar(t)}
 
 
 @app.post(PREFIJO + "/publico/t/{token}/choferes/{dni}")
