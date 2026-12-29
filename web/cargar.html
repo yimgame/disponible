@@ -96,11 +96,14 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
   .cr .bots { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; margin-top: .2rem; }
   .cr .bots .accion { padding: .55rem .3rem; text-align: center; }
   .accion.wa { background: #1f7a4d; border-color: #1f7a4d; color: #fff; }
+  .accion.rech { color: var(--bad); }
+  #rz-ops { grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); }
+  #rz-err { color: var(--bad); font-weight: 700; margin: .4rem 0 0; }
   .accion:disabled { opacity: .45; cursor: not-allowed; }
-  dialog#dlg-editar { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--fg); width: min(30rem, calc(100vw - 1.5rem)); padding: 1rem; }
-  dialog#dlg-editar::backdrop { background: rgba(0,0,0,.6); }
-  dialog#dlg-editar h2 { margin: 0 0 .3rem; font-size: 1.05rem; }
-  dialog#dlg-editar textarea { width: 100%; min-height: 3.2rem; font: inherit; padding: .5rem; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); box-sizing: border-box; }
+  :is(dialog#dlg-editar, dialog#dlg-rechazo) { border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--fg); width: min(30rem, calc(100vw - 1.5rem)); padding: 1rem; }
+  :is(dialog#dlg-editar, dialog#dlg-rechazo)::backdrop { background: rgba(0,0,0,.6); }
+  :is(dialog#dlg-editar, dialog#dlg-rechazo) h2 { margin: 0 0 .3rem; font-size: 1.05rem; }
+  :is(dialog#dlg-editar, dialog#dlg-rechazo) textarea { width: 100%; min-height: 3.2rem; font: inherit; padding: .5rem; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); box-sizing: border-box; }
   .opciones { display: grid; gap: .4rem; margin: .6rem 0; }
   .opciones button { text-align: left; border: 1px solid var(--line); background: var(--bg); color: var(--fg); border-radius: 10px; padding: .6rem .7rem; font: inherit; cursor: pointer; }
   .opciones button small { display: block; color: var(--muted); font-weight: 400; }
@@ -111,6 +114,7 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
   .ch .cel { display: flex; gap: .4rem; } .ch .cel input { flex: 1; min-width: 0; }
   .ch .bloq { color: var(--bad); font-weight: 700; font-size: .9rem; margin: 0; }
   .cr { background: var(--bg); border-radius: 10px; padding: .7rem .8rem; display: grid; gap: .3rem; border-left: 4px solid var(--accent); }
+  .cr + .cr { margin-top: .6rem; } #rz-ok:disabled { opacity: .45; }
   .cr.fact { border-left-color: var(--refri); opacity: .75; }
   .vistas { display: inline-flex; } .vistas button { font: inherit; font-size: .9rem; padding: .35rem .8rem; border: 1px solid var(--line); background: var(--card); color: var(--fg); cursor: pointer; }
   .vistas button:first-child { border-radius: 999px 0 0 999px; } .vistas button:last-child { border-radius: 0 999px 999px 0; }
@@ -209,6 +213,21 @@ try { const t = localStorage.getItem("disp_tema"); if (t === "light" || t === "d
     <div class="acciones" style="margin-top:.6rem">
       <button type="button" class="btn si" id="ed-ok" disabled>Confirmar</button>
       <button type="button" class="btn no" id="ed-cancelar">Cancelar</button>
+    </div>
+  </dialog>
+
+  <dialog id="dlg-rechazo">
+    <h2>¿Rechazar la carga <span id="rz-carga"></span>?</h2>
+    <p class="hint" id="rz-sub"></p>
+    <p style="margin:.5rem 0 0"><b>Elegí el motivo</b></p>
+    <div class="opciones" id="rz-ops" role="group" aria-label="Motivo del rechazo"></div>
+    <label for="rz-det">Detalle <span class="hint">(opcional; si elegís «Otro», contá por qué)</span>
+      <textarea id="rz-det" maxlength="140" placeholder="ej. llego 2 horas tarde, puedo mañana…"></textarea></label>
+    <p class="hint">Sale de tu lista y tu analista la ve enseguida para dársela a otro.</p>
+    <p class="mal" id="rz-err" role="alert" hidden></p>
+    <div class="acciones" style="margin-top:.6rem">
+      <button type="button" class="btn" id="rz-ok" disabled style="background:var(--bad);color:#fff">Sí, rechazar</button>
+      <button type="button" class="btn" id="rz-cancelar" style="background:var(--bg);color:var(--fg);border:1px solid var(--line)">Volver</button>
     </div>
   </dialog>
 
@@ -485,7 +504,7 @@ $('lista').addEventListener('click', async e => {
 $('eta').min = ahoraLocal(-24 * 60); $('eta').value = ahoraLocal(60);
 
 // ---------------------------------------------------------------- pestaña Crono: solo las cargas de este transporte
-let CRONO = [], COLS_CRONO = [];
+let CRONO = [], COLS_CRONO = [], MOTIVOS = [], MOTIVO_FRIO = '', RECHAZO = null;
 const dmy = (iso) => iso ? iso.split('-').reverse().join('/') : '';
 // refrigerada si dice CAMARA al menos una vez (aunque también diga NOCAMA); seca solo con NOCAMA / NOCAMARA
 const esRefri = (t) => String(t || '').toUpperCase().replace(/NO[\s._-]*CAMA/g, 'NOCAMA').split(/[^A-Z]+/).some((p) => ['CAMARA', 'CAMA', 'REFRI', 'REFRIGERADO', 'REFRIGERADA', 'FRIO'].includes(p));
@@ -510,6 +529,8 @@ let VC = 'tarjetas';
 try { VC = localStorage.getItem('tte_vista_crono') || 'tarjetas'; } catch (e) {}
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-vc]'); if (!b) return;
   VC = b.dataset.vc; try { localStorage.setItem('tte_vista_crono', VC); } catch (er) {} cargarCrono(); });
+// sin unidad y sin facturar: todavía la puede devolver
+const puedeRechazar = (f) => !f.facturada && !f.uso_id && !f.cross_uso_id;
 function tablaCrono() {
   const cols = [{ campo: 'base', titulo: 'BASE' }, ...COLS_CRONO];
   const sinUnidad = (f) => !f.facturada && !f.uso_id && (!(f.tractor || '').trim() || ['-', '--'].includes((f.tractor || '').trim()));
@@ -517,7 +538,7 @@ function tablaCrono() {
     CRONO.map((f) => `<tr class="${f.facturada ? 'fact' : ''}"><td class="acc-t">
         ${sinUnidad(f) ? `<button type="button" class="pri" data-unidad-para="${f.id}" title="Asignar unidad">🚛</button>` : ''}
         <button type="button" data-editar="${f.uso_id ? f.id : (f.cross_uso_id || f.id)}" ${f.facturada || !(f.uso_id || f.cross_uso_id) ? 'disabled' : ''} title="Editar">✏️</button>
-        <button type="button" data-copiar="${f.id}" title="Copiar">📋</button><button type="button" data-wa="${f.id}" title="WhatsApp al chofer">💬</button></td>` +
+        <button type="button" data-copiar="${f.id}" title="Copiar">📋</button><button type="button" data-wa="${f.id}" title="WhatsApp al chofer">💬</button>${puedeRechazar(f) ? `<button type="button" data-rechazar="${f.id}" title="Rechazar carga">✖</button>` : ''}</td>` +
       cols.map((c) => `<td class="${c.campo === 'cliente' ? 'cli' : ''}">${esc(f[c.campo] ?? '')}${c.campo === 'carga' && f.cross && f.cross.length ? ' 🔀' : ''}</td>`).join('') + `</tr>` +
       (sinUnidad(f) ? `<tr class="eleg-tr"><td colspan="${cols.length + 1}"><div class="eleg" data-eleg-carga="${f.id}" hidden></div></td></tr>` : '')).join('') +
     '</tbody></table></div>';
@@ -526,7 +547,7 @@ async function cargarCrono() {
   try {
     const r = await fetch(API + '/crono'); const d = await r.json();
     if (!r.ok || !d.ok) throw new Error(d.error || d.detail || 'No se pudo leer el crono');
-    CRONO = d.filas; COLS_CRONO = d.columnas || [];
+    CRONO = d.filas; COLS_CRONO = d.columnas || []; MOTIVOS = d.motivos_rechazo || []; MOTIVO_FRIO = d.motivo_frio;
     const n = CRONO.filter((f) => !f.facturada).length;
     $('n-crono').textContent = n; $('n-crono').hidden = !n; $('n-crono').style.display = n ? '' : 'none';   // = las que faltan facturar
     $('b-excel-crono').hidden = !CRONO.length;
@@ -561,6 +582,7 @@ async function cargarCrono() {
           <button type="button" class="accion" data-copiar="${f.id}">📋 Copiar</button>
           <button type="button" class="accion wa" data-wa="${f.id}" title="${f.celular ? 'a ' + esc(f.chofer || f.dni) + ' (' + esc(f.celular) + ')' : 'el chofer no tiene celular: cargalo en Choferes'}">💬 WhatsApp</button>
         </div>
+        ${puedeRechazar(f) ? `<button type="button" class="accion rech" data-rechazar="${f.id}">✖ Rechazar carga</button>` : ''}
         <button type="button" class="accion chat-carga" data-chat="carga-${esc(f.carga)}" title="Hablar con tu analista por esta carga">✉ Mensajes de la carga${chatGlobo('carga-' + f.carga)}</button></div>`;
     }).join('');
   } catch (e) { $('crono-sub').textContent = e.message; }
@@ -598,6 +620,8 @@ $('crono-lista').addEventListener('click', async (e) => {
     if (u && !confirmarAvisos(avisosU(u))) return;
     try { await postCrono(b.dataset.asignarCarga, 'asignar', { patente: b.dataset.patente }); aviso(`✔ ${b.dataset.patente} asignada a la carga`, true); cargar(); cargarCrono(); }
     catch (er) { aviso(er.message, false); }
+  } else if (b.dataset.rechazar) {
+    abrirRechazo(CRONO.find(x => String(x.id) === b.dataset.rechazar));
   } else if (b.dataset.editar) {
     abrirEditar(CRONO.find(x => String(x.id) === b.dataset.editar));
   } else if (b.dataset.copiar) {
@@ -608,6 +632,23 @@ $('crono-lista').addEventListener('click', async (e) => {
     window.open(`https://wa.me/${tel}?text=${encodeURIComponent(textoCarga(f))}`, '_blank', 'noopener');
   }
 });
+// ---- no puedo tomarla: vuelve al analista con el motivo
+function abrirRechazo(f) {
+  RECHAZO = { id: f.id, motivo: '' };
+  $('rz-carga').textContent = f.carga; $('rz-sub').textContent = `${f.base} · ${f.fecha_p || ''} ${f.hora_p || ''}${f.cross && f.cross.length ? ' · es cross docking: se devuelve en todas las bases' : ''}`;
+  $('rz-ops').innerHTML = MOTIVOS.filter((m) => m !== MOTIVO_FRIO || esRefri(f.temp)).map((m) => `<button type="button" data-m="${esc(m)}" aria-pressed="false">${esc(m)}</button>`).join('');
+  $('rz-det').value = ''; $('rz-err').hidden = true; $('rz-ok').disabled = true; $('dlg-rechazo').showModal();
+}
+const rzListo = () => { $('rz-ok').disabled = !RECHAZO.motivo || (RECHAZO.motivo === 'Otro' && $('rz-det').value.trim().length < 3); };
+$('rz-ops').addEventListener('click', (e) => { const b = e.target.closest('[data-m]'); if (!b) return; RECHAZO.motivo = b.dataset.m; $('rz-ops').querySelectorAll('button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); rzListo(); });
+$('rz-det').addEventListener('input', rzListo);
+$('rz-cancelar').onclick = () => $('dlg-rechazo').close();
+$('rz-ok').onclick = async () => {
+  const det = $('rz-det').value.trim(), motivo = RECHAZO.motivo === 'Otro' ? det : RECHAZO.motivo + (det ? ` — ${det}` : '');
+  $('rz-ok').disabled = true; $('rz-err').hidden = true;
+  try { await postCrono(RECHAZO.id, 'rechazar', { motivo }); $('dlg-rechazo').close(); aviso(`Carga ${$('rz-carga').textContent} rechazada: ya le avisamos a tu analista`, true); cargarCrono(); }
+  catch (er) { $('rz-err').textContent = er.message; $('rz-err').hidden = false; $('rz-ok').disabled = false; }
+};
 // ---- Excel con tus cargas (mismas columnas que el crono del analista); la librería se baja recién al usarla
 $('b-excel-crono').onclick = async () => {
   try {

@@ -85,6 +85,11 @@ CREATE TABLE IF NOT EXISTS crono_historico (
     fecha_p_iso TEXT, facturada INTEGER NOT NULL DEFAULT 0, uso_id INTEGER, asignado_por TEXT, asignado_en TEXT,
     creado TEXT, creado_por TEXT, actualizado TEXT, actualizado_por TEXT, enviado_en TEXT, enviado_por TEXT);
 CREATE INDEX IF NOT EXISTS historico_fecha ON crono_historico(fecha_p_iso, base);
+-- Cargas que un transporte no pudo tomar (2026-12-29): la carga vuelve a «sin transporte» y acá queda quién y por qué.
+CREATE TABLE IF NOT EXISTS crono_rechazos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, crono_id INTEGER NOT NULL, carga TEXT NOT NULL, base TEXT NOT NULL,
+    transporte_id INTEGER NOT NULL, transporte TEXT, motivo TEXT NOT NULL, creado TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS crono_rechazos_c ON crono_rechazos(crono_id);
 -- Cómo figura cada transporte en las planillas («ROCCA», «LOGITECK»…) → transporte del sistema.
 CREATE TABLE IF NOT EXISTS transporte_alias (
     alias TEXT PRIMARY KEY, transporte_id INTEGER NOT NULL);
@@ -247,6 +252,10 @@ def importar(base, filas, usuario, simular=True, fecha_carga=None):
             ant = c.execute("SELECT * FROM crono WHERE base=? AND carga=?", (base, f["carga"])).fetchone()
             if ant:
                 cambios = {k: v for k, v in f.items() if v not in ("", None) and str(ant[k] or "") != str(v)}
+                u = None if ant["transporte_id"] or not f.get("transporte_id") else c.execute("SELECT transporte_id FROM crono_rechazos WHERE crono_id=? ORDER BY id DESC LIMIT 1", (ant["id"],)).fetchone()
+                if u and u["transporte_id"] == f["transporte_id"]:      # la rechazó: la planilla vieja no se la vuelve a dar
+                    cambios = {k: v for k, v in cambios.items() if k not in ASIGNACION}
+                    r["rechazadas"] = r.get("rechazadas", 0) + 1
                 if ant["uso_id"]:                       # asignada en el sistema: la asignación manda
                     cambios = {k: v for k, v in cambios.items() if k not in ASIGNACION}
                 if not cambios:
@@ -296,6 +305,8 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
     sin_uni = "(tractor IS NULL OR trim(tractor) IN ('','-','--'))"
     if estado == "sin_asignar":
         q += f" AND {sin_tte} AND facturada=0"
+    elif estado == "rechazadas":
+        q += f" AND {sin_tte} AND facturada=0 AND id IN (SELECT crono_id FROM crono_rechazos)"
     elif estado == "sin_unidad":
         q += f" AND NOT {sin_tte} AND {sin_uni} AND facturada=0"
     elif estado == "asignadas":
@@ -316,6 +327,7 @@ def listar(base=None, desde=None, hasta=None, transporte_id=None, estado="", tex
     marcar_cross(filas)
     for f in filas:
         f["custodia_txt"] = custodia_txt(f)
+    marcar_rechazos(filas)
     return {"desde": d0, "hasta": d1, "filas": filas, "fuera": fuera,
             "resumen": {"cargas": len(filas), "facturadas": sum(f["facturada"] for f in filas),
                         "asignadas": sum(1 for f in filas if not f["facturada"] and not _vacio(f["tractor"])),
@@ -660,7 +672,46 @@ def importar_custodias(pares, usuario, simular=True):
                         for f in cambios[:40]]}
 
 
-def asignar_transporte(cid, transporte_id, usuario):
+MOTIVO_FRIO = "Se rompió el equipo de frío"            # se ofrece solo si la carga va en cámara
+MOTIVOS_RECHAZO = ["No llega al turno", "No tengo unidad disponible", "Unidad demorada en cliente", "Se rompió la unidad", MOTIVO_FRIO, "Sin chofer disponible",
+                   "Documentación vencida o bloqueo", "No hago esa zona o destino", "Otro"]
+
+
+def rechazar(cid, transporte_id, transporte, motivo, usuario):
+    """El transporte avisa que no puede tomarla: vuelve a «sin transporte» en todas sus bases y el analista la ve en rojo con el motivo."""
+    motivo = logica._txt(motivo, 200)
+    if len(motivo) < 3:
+        raise logica.Error("Contanos por qué no la podés tomar.")
+    f = obtener(cid)
+    if f["transporte_id"] != transporte_id:
+        raise logica.Error("Esa carga ya no está asignada a tu transporte. Actualizá la página.")
+    if f["facturada"]:
+        raise logica.Error("Esa carga ya está facturada: hablá con tu analista.")
+    with closing(db.con()) as c:
+        juntas = [f] + [h for h in hermanas(f, c) if h["transporte_id"] == transporte_id and not h["facturada"]]
+    if any(x["uso_id"] for x in juntas):
+        raise logica.Error("La carga tiene una unidad tuya asignada: primero liberala con «Editar» y después rechazala.")
+    asignar_transporte(cid, None, usuario, anotar=False)
+    with closing(db.con()) as c, c:
+        c.executemany("INSERT INTO crono_rechazos (crono_id, carga, base, transporte_id, transporte, motivo, creado) VALUES (?,?,?,?,?,?,?)",
+                      [(x["id"], x["carga"], x["base"], transporte_id, transporte, motivo, db.ahora_iso()) for x in juntas])
+    registro.anotar("rechazo_carga_transporte", usuario, "transporte", (transporte_id, transporte), carga=f["carga"], base=f["base"], motivo=motivo,
+                    cross=", ".join(x["base"] for x in juntas[1:]) or None)
+
+
+def marcar_rechazos(filas):
+    """f.rechazos = [{transporte_id, transporte, motivo, creado}], el último primero."""
+    ids, por = [f["id"] for f in filas], {}
+    with closing(db.con()) as c:
+        for i in range(0, len(ids), 500):
+            lote = ids[i:i + 500]
+            for r in c.execute(f"SELECT * FROM crono_rechazos WHERE crono_id IN ({','.join('?' * len(lote))}) ORDER BY id DESC", lote):
+                por.setdefault(r["crono_id"], []).append({k: r[k] for k in ("transporte_id", "transporte", "motivo", "creado")})
+    for f in filas:
+        f["rechazos"] = por.get(f["id"], [])
+
+
+def asignar_transporte(cid, transporte_id, usuario, anotar=True):
     """El analista (dueño de la carga) se la da a un transporte; después el coordinador o el analista eligen la unidad.
     transporte_id vacío = sacarle la carga al transporte (si no tiene unidad asignada)."""
     f = obtener(cid)
@@ -687,12 +738,13 @@ def asignar_transporte(cid, transporte_id, usuario):
     # cross docking: la carga es del mismo transporte en todas sus bases
     cross = _copiar_a_hermanas(f, {k: v for k, v in cambios.items() if k not in ("actualizado", "actualizado_por")}, usuario,
                                solo_si=lambda h: not h.get("transporte_id") or h.get("transporte_id") == f.get("transporte_id"))
-    registro.anotar("asigno_carga_transporte" if t else "quito_carga_transporte", usuario, "analista",
-                    t or (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
-                    anterior=f["transporte"] if t and f["transporte"] and f["transporte_id"] != t["id"] else None,
-                    unidad_anterior=" + ".join(x for x in (f.get("tractor"), f.get("semi")) if x and x.strip() not in ("-", "--")) if otro and f.get("tractor") else None,
-                    chofer_anterior=f.get("chofer") if otro and f.get("chofer") else None,
-                    cross=", ".join(cross) or None)
+    if anotar:
+        registro.anotar("asigno_carga_transporte" if t else "quito_carga_transporte", usuario, "analista",
+                        t or (f["transporte_id"], f["transporte"]), carga=f["carga"], base=f["base"],
+                        anterior=f["transporte"] if t and f["transporte"] and f["transporte_id"] != t["id"] else None,
+                        unidad_anterior=" + ".join(x for x in (f.get("tractor"), f.get("semi")) if x and x.strip() not in ("-", "--")) if otro and f.get("tractor") else None,
+                        chofer_anterior=f.get("chofer") if otro and f.get("chofer") else None,
+                        cross=", ".join(cross) or None)
     return obtener(cid)
 
 

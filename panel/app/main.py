@@ -1603,7 +1603,7 @@ def publico_alertas(token: str, patente: str = "", patente2: str = "", patente3:
 def _crono_tte(t):
     """Las cargas del transporte con el celular del chofer (de su lista de choferes) para mandarle la carga por WhatsApp."""
     cel, nom = choferes.celulares(t["id"]), choferes.nombres(t["id"])
-    return [{**f, "celular": cel.get(f.get("dni") or "", ""), "chofer": f.get("chofer") or nom.get(f.get("dni") or "", ""),
+    return [{**{k: v for k, v in f.items() if k != "rechazos"}, "celular": cel.get(f.get("dni") or "", ""), "chofer": f.get("chofer") or nom.get(f.get("dni") or "", ""),
              "link_chofer": f"{PREFIJO}/publico/carga/{f.get('token_chofer') or crono.token_chofer(f['id'])}"}
             for f in crono.del_transporte(t["id"])]
 
@@ -1623,7 +1623,7 @@ def publico_crono(token: str):
     """Pestaña «Crono» del transporte: solo sus cargas (unos días atrás y los próximos)."""
     t = _transporte_token(token)
     return {"ok": True, "transporte": t["nombre"], "filas": _crono_tte(t),
-            "columnas": [{"campo": c, "titulo": tt} for c, tt, _ in crono.VISIBLES]}
+            "columnas": [{"campo": c, "titulo": tt} for c, tt, _ in crono.VISIBLES], "motivos_rechazo": crono.MOTIVOS_RECHAZO, "motivo_frio": crono.MOTIVO_FRIO}
 
 
 # Pestaña «Choferes»: los que fue informando en el disponible, con GCG (qué debe, bloqueado) y el celular.
@@ -1675,6 +1675,13 @@ async def publico_crono_accion(token: str, cid: int, accion: str, req: Request):
         motivo = str(b.get("motivo") or "").strip()[:200] or None
         if accion == "asignar":
             crono.asignar(cid, b.get("patente"), quien, rol="transporte", transporte_id=t["id"], motivo=motivo)
+        elif accion == "rechazar":                      # no la puede tomar: vuelve al analista, con el motivo
+            f = crono.obtener(cid)
+            crono.rechazar(cid, t["id"], t["nombre"], motivo, quien)
+            try:                                        # y le suena como mensaje de la carga
+                mensajes.escribir(f"carga-{f['carga']}", f"t:{t['id']}", t["nombre"], "transporte", f"✖ Rechazamos la carga: {motivo}")
+            except mensajes.Error:
+                pass
         elif accion in ("quitar", "liberar"):          # la unidad vuelve al disponible: sirve para otra carga
             crono.quitar(cid, quien, rol="transporte", transporte_id=t["id"], motivo=motivo)
         elif accion == "reasignar":                     # otra unidad para esta carga; la anterior vuelve al disponible

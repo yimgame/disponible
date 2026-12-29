@@ -22,7 +22,7 @@ CREATE INDEX IF NOT EXISTS registro_carga ON registro(carga);
 ACCIONES = {
     "puso_disponible": "Puso disponible", "saco_disponible": "Sacó del disponible",
     "rechazo_no_corresponde": "Intentó cargar una unidad/chofer que no es suyo",
-    "asigno_carga_transporte": "Asignó la carga a un transporte", "quito_carga_transporte": "Sacó la carga del transporte",
+    "asigno_carga_transporte": "Asignó la carga a un transporte", "quito_carga_transporte": "Sacó la carga del transporte", "rechazo_carga_transporte": "Rechazó la carga (transporte)",
     "asigno_unidad": "Asignó unidad (base / carga)", "quito_unidad": "Liberó / quitó la unidad (vuelve al disponible)",
     "reasigno_unidad": "Reasignó la carga a otra unidad", "edito_chofer": "Editó datos del chofer (celular)",
     "reconsulto_gcg": "Volvió a consultar GCG", "solicito_desbloqueo": "Solicitó el desbloqueo",

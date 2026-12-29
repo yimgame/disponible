@@ -15,7 +15,7 @@
       <label for="hasta">hasta <input type="date" id="hasta"></label>
       <div class="rap"><button type="button" data-r="hoy">Hoy</button><button type="button" data-r="man">Mañana</button>
         <button type="button" data-r="3">3 días</button><button type="button" data-r="7">7 días</button></div>
-      <label for="f-estado">Estado <select id="f-estado"><option value="">Todas</option><option value="sin_asignar">Sin transporte</option>
+      <label for="f-estado">Estado <select id="f-estado"><option value="">Todas</option><option value="sin_asignar">Sin transporte</option><option value="rechazadas">✖ Rechazadas por el transporte</option>
         <option value="sin_unidad">Con transporte, falta unidad</option><option value="asignadas">Con unidad</option><option value="facturadas">Facturadas</option></select></label>
       <label for="f-tte">Transporte <select id="f-tte"><option value="">Todos</option>{% for t in transportes %}<option value="{{ t.id }}">{{ t.nombre }}</option>{% endfor %}</select></label>
       <label for="f-txt">Buscar <input id="f-txt" type="search" placeholder="carga, cliente, patente…" size="16"></label>
@@ -314,6 +314,8 @@ function pintar() {
         const chip = !vacia(v) && !f.transporte_id ? ' <span class="chip warn" title="No está vinculado a un transporte del sistema">sin vincular</span>'
           : f.uso_id ? ' <span class="chip ok" title="Unidad asignada desde el disponible">✔</span>'
           : f.transporte_id && vacia(f.tractor) && !f.facturada ? ' <span class="chip warn" title="El transporte todavía no eligió la unidad">falta unidad</span>' : "";
+        const rz = vacia(v) && !f.facturada && (f.rechazos || [])[0];      // la última que la rechazó, hasta que se la des a alguien
+        if (rz) return `<td class="tte" title="${esc(f.rechazos.map((x) => `${x.creado.slice(8, 10)}/${x.creado.slice(5, 7)} ${x.creado.slice(11, 16)} ${x.transporte}: ${x.motivo}`).join("\n"))}">✖ rechazó ${esc(rz.transporte)}${f.rechazos.length > 1 ? ` <small>(+${f.rechazos.length - 1})</small>` : ""}<br><small>${esc(rz.motivo)}</small></td>`;
         return `<td class="tte">${esc(v)}${chip}</td>`;
       }
       if (c.campo === "carga" && f.cross && f.cross.length)   // cross docking: la misma carga en varias bases
@@ -608,8 +610,12 @@ $("t-crono").addEventListener("click", async (e) => {
     $("tr-carga").textContent = f.carga; $("tr-tte").value = f.transporte_id || ""; $("d-transporte").showModal();
   }
 });
+// avisa si a ese transporte ya se la dieron y no la pudo tomar
+const yaRechazo = (f, tid) => (f.rechazos || []).find((x) => String(x.transporte_id) === String(tid));
 $("tr-ok").onclick = async (e) => {
   e.preventDefault();
+  const rz = yaRechazo(FILAS.find((x) => x.id === ACTUAL) || {}, $("tr-tte").value);
+  if (rz && !confirm(`${rz.transporte} ya rechazó esta carga: ${rz.motivo}.\n\n¿Dársela igual?`)) return;
   try { await api(`/api/crono/${ACTUAL}/transporte`, { transporte_id: $("tr-tte").value || null }); $("d-transporte").close(); ver(); }
   catch (er) { alert(er.message); }
 };
@@ -631,6 +637,8 @@ function resumenLote() {
   if (v !== "" && van.length) li.push(`<b>${cuantas(van.length)}</b> ${tid ? "se asignan a " + esc($("tl-tte").selectedOptions[0].text) : "quedan sin transporte"}`);
   if (otros.length && tid) li.push(`${cuantas(otros.length)} ${otros.length === 1 ? "cambia" : "cambian"} de transporte: hoy ${otros.length === 1 ? "es" : "son"} de ${esc([...new Set(otros.map((f) => f.transporte))].join(", "))}`);
   if (datos.length) li.push(`<span style="color:var(--warn)">A ${cuantas(datos.length)} se le borra la patente o el chofer que ya tenía cargado</span>`);
+  const rz = tid ? van.filter((f) => yaRechazo(f, tid)) : [];
+  if (rz.length) li.push(`<span style="color:var(--warn)">Ya ${rz.length === 1 ? "había rechazado una" : `había rechazado ${rz.length}`}: ${esc(rz.map((f) => `${f.carga} (${yaRechazo(f, tid).motivo})`).join(", "))}</span>`);
   if (ya.length) li.push(`${cuantas(ya.length)} ya ${ya.length === 1 ? "estaba" : "estaban"} así`);
   if (uni.length) li.push(`<span style="color:var(--warn)">No se ${uni.length === 1 ? "toca" : "tocan"} ${cuantas(uni.length)} con unidad asignada: ${esc(uni.map((f) => f.carga).join(", "))}. Quitales la unidad primero</span>`);
   if (fact.length) li.push(`<span style="color:var(--warn)">No se ${fact.length === 1 ? "toca" : "tocan"} ${cuantas(fact.length)} ya ${fact.length === 1 ? "facturada" : "facturadas"}: ${esc(fact.map((f) => f.carga).join(", "))}</span>`);
@@ -732,6 +740,7 @@ if (GESTION) {
       $("c-res").innerHTML = `<p>${simular ? "Revisión" : "✔ Cargado"}: <b>${d.leidas}</b> cargas · <b>${d.nuevas}</b> nuevas · <b>${d.actualizadas}</b> se actualizan · ${d.sin_cambios} sin cambios`
         + (d.repetidas ? ` · ${d.repetidas} repetidas en lo pegado` : "")
         + (d.sin_vincular.length ? `<br>⚠ Transportes que no reconozco: <b>${d.sin_vincular.map(esc).join(", ")}</b> (después los vinculás)` : "")
+        + (d.rechazadas ? `<br>✖ ${d.rechazadas} ya las rechazó el transporte que figura en la planilla: quedan sin transporte` : "")
         + `<br><span class="suave">Columnas ${esc(d.modo)}</span></p>`
         + `<div class="tabla vista-previa"><table><thead><tr>${cols.map((c) => `<th>${esc(c.titulo)}</th>`).join("")}</tr></thead><tbody>`
         + d.vista.map((f) => `<tr>${cols.map((c) => `<td>${esc(f[c.campo] ?? "")}</td>`).join("")}</tr>`).join("") + "</tbody></table></div>";
